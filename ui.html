@@ -18,9 +18,10 @@ button{cursor:pointer;font-weight:600} button:hover{background:#2b3548}
 main{flex:1;padding:16px;overflow-y:auto}
 .panel{display:none} .panel.active{display:block}
 .card{background:#161b26;border:1px solid #262f40;border-radius:12px;padding:14px;margin-bottom:12px}
-.row{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.swatch{width:100%;height:8px;border-radius:4px;margin-top:8px;background:#000;border:1px solid #334155;transition:background 0.1s}
 input[type=range]{flex:1;accent-color:#38bdf8;cursor:pointer;min-width:110px}
-input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;cursor:pointer}
+input[type=color]{padding:0;width:44px;height:32px;border:none;background:none;cursor:pointer}
 .faders{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px}
 .fcol{background:#161b26;border:1px solid #262f40;border-radius:10px;padding:10px 6px;min-width:54px;display:flex;flex-direction:column;align-items:center}
 .fcol input[type=range]{writing-mode:vertical-lr;direction:rtl;height:210px;width:24px;margin:8px 0;min-width:auto}
@@ -62,32 +63,48 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 <div id="uni" class="panel"><div id="uniBanks" class="row" style="margin-bottom:12px"></div><div id="uniFaders" class="faders"></div></div>
 </main>
 <script>
-const BASE_LIB={BeamZ_JB90R:["Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],RGB:["Red","Green","Blue"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
+const BASE_LIB={BeamZ_JB90R:["Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"],RGB6:["Red","Green","Blue","White","Strobe","Dimmer"],DimRGB6:["Dimmer","Red","Green","Blue","Strobe","Mode"],RGB:["Red","Green","Blue"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
 const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56":["Mode","Red","Green","Blue","Dimmer"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine":["Fog Output"]};
-const KELVIN=[[1750,131,22],[1800,133,25],[2000,142,36],[2200,150,47],[2400,157,56],[2700,166,70],[3000,174,81],[3200,178,89],[3500,184,99],[4000,193,115],[4500,200,128],[5000,206,140],[5600,212,152],[6500,219,167],[8000,228,187],[10000,235,204],[15000,245,228],[20000,250,240]];
-const GELS={"-- LEE & Rosco Gels --":null,"LEE 004 Bastard Amber":[255,148,65],"LEE 010 Medium Yellow":[255,173,0],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 058 Lavender":[255,143,199],"LEE 068 Sky Blue":[96,230,255],"LEE 071 Tokyo Blue":[0,71,255],"LEE 079 Just Blue":[0,180,255],"LEE 088 Lime Green":[255,207,30],"LEE 105 Orange":[255,120,0],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 164 Flame Red":[255,68,8],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255],"Rosco R27 Medium Red":[255,39,11],"Rosco R59 Indigo":[202,147,255],"Rosco R80 Primary Blue":[0,233,255],"Rosco R2001 Storaro Red":[255,56,7],"Rosco R2004 Storaro Green":[169,255,27],"Rosco R2006 Storaro Azure":[0,234,255]};
-const ROLES=["Dimmer","Red","Red fine","Green","Green fine","Blue","Blue fine","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
+const KELVIN=[[1800,133,25],[2200,150,47],[2700,166,70],[3000,174,81],[3200,178,89],[4000,193,115],[5000,206,140],[5600,212,152],[6500,219,167],[8000,228,187],[10000,235,204],[15000,245,228],[20000,250,240]];
+const GELS={"-- LEE & Rosco Gels --":null,"LEE 004 Bastard Amber":[255,148,65],"LEE 010 Medium Yellow":[255,173,0],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 058 Lavender":[255,143,199],"LEE 068 Sky Blue":[96,230,255],"LEE 071 Tokyo Blue":[0,71,255],"LEE 079 Just Blue":[0,180,255],"LEE 088 Lime Green":[255,207,30],"LEE 105 Orange":[255,120,0],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 164 Flame Red":[255,68,8],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255],"Rosco R27 Medium Red":[255,39,11],"Rosco R80 Primary Blue":[0,233,255],"Rosco R2001 Storaro Red":[255,56,7],"Rosco R2004 Storaro Green":[169,255,27],"Rosco R2006 Storaro Azure":[0,234,255]};
+const ROLES=["Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
 
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:[],scenes:{},custom_lib:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
 const api=()=>window.pywebview&&window.pywebview.api?window.pywebview.api:null;
 const save=()=>api()&&api().save_data(data);
 const getLib=()=>({...BASE_LIB,...(data.custom_lib||{})});
 const mk=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!==undefined)e.textContent=txt;return e;};
+const toHex=(r,g,b)=>"#"+[r,g,b].map(x=>Math.max(0,Math.min(255,x)).toString(16).padStart(2,"0")).join("");
+
 function clickLogo(){vClicks++;clearTimeout(vTmr);if(vClicks>=3){vClicks=0;const b=secretTab;b.style.display=b.style.display==="none"?"inline-block":"none";if(b.style.display!=="none"){buildUni();tab("uni",b);}}else vTmr=setTimeout(()=>vClicks=0,1000);}
 const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();if(!data.custom_lib)data.custom_lib={};buildDesk();buildBuilder();render();}},250);
 async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));stat.textContent=r.outs.length+" port(s)";}
 const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.value,proto.value));
 const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
 function tab(id,b){document.querySelectorAll('.panel,.tab').forEach(e=>e.classList.remove('active'));document.getElementById(id).classList.add('active');b.classList.add('active');}
+
+function updateSwatches(){
+  const lib=getLib();
+  data.fixtures.forEach((f,fi)=>{
+    const chs=lib[f.type]||[],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Red/Purple","Green/Blue","White/Orange"]:["Red","Green","Blue"];
+    const r=chs.includes(k[0])?dmx[s+chs.indexOf(k[0])]:0,g=chs.includes(k[1])?dmx[s+chs.indexOf(k[1])]:0,b=chs.includes(k[2])?dmx[s+chs.indexOf(k[2])]:0;
+    const hex=toHex(r,g,b),sw=document.getElementById("sw_"+fi),pk=document.getElementById("pk_"+fi);
+    if(sw)sw.style.background=hex; if(pk)pk.value=hex;
+  });
+}
 function sync(c){const v=dmx[c];['val_','dv_','uv_'].forEach(p=>{const e=document.getElementById(p+c);if(e)e.textContent=v;});['sl_','ds_','us_'].forEach(p=>{const e=document.getElementById(p+c);if(e&&+e.value!==v)e.value=v;});}
-function setCh(c,v,dimCh=-1,fineCh=-1){dmx[c]=+v;sync(c);if(fineCh>=0){dmx[fineCh]=+v;sync(fineCh);}if(dimCh>=0&&+v>0&&dmx[dimCh]===0){dmx[dimCh]=255;sync(dimCh);}push();}
+function setCh(c,v,dimCh=-1){dmx[c]=+v;sync(c);if(dimCh>=0&&+v>0&&dmx[dimCh]===0){dmx[dimCh]=255;sync(dimCh);}updateSwatches();push();}
 function zeroDesk(){for(let i=0;i<32;i++)setCh(i,0);}
-function applyColors(fi,c1,c2,c3){const f=data.fixtures[fi],chs=getLib()[f.type]||[],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Red/Purple","Green/Blue","White/Orange"]:["Red","Green","Blue"];[[k[0],c1],[k[0]+" fine",c1],[k[1],c2],[k[1]+" fine",c2],[k[2],c3],[k[2]+" fine",c3],["Dimmer",(c1+c2+c3===0)?0:255]].forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});push();}
+function applyColors(fi,c1,c2,c3){
+  const f=data.fixtures[fi],chs=getLib()[f.type]||[],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Red/Purple","Green/Blue","White/Orange"]:["Red","Green","Blue"];
+  [[k[0],c1],[k[1],c2],[k[2],c3],["White",0],["Dimmer",(c1+c2+c3===0)?0:255]].forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});
+  updateSwatches();push();
+}
 function push(){if(lock||!api())return;lock=true;setTimeout(()=>{lock=false;const m=master.value/100;api().update_dmx(bo?new Array(512).fill(0):dmx.map(v=>Math.round(v*m)));},20);}
 function toggleBO(){bo=!bo;boBtn.classList.toggle('active',bo);push();}
 function addFix(){const type=libType.value,chs=getLib()[type]||["Dimmer"],name=fixName.value||type+" "+(data.fixtures.length+1),start=+fixCh.value||1;data.fixtures.push({name,type,start});fixName.value="";fixCh.value=start+chs.length;save();render();}
 function saveSc(){const n=scName.value||"Scene "+(Object.keys(data.scenes).length+1);data.scenes[n]=[...dmx];scName.value="";save();renderSc();}
-function loadSc(n){const s=data.scenes[n];for(let i=0;i<512;i++){dmx[i]=s[i]||0;sync(i);}push();}
+function loadSc(n){const s=data.scenes[n];for(let i=0;i<512;i++){dmx[i]=s[i]||0;sync(i);}updateSwatches();push();}
 function buildBuilder(){const cnt=Math.max(1,Math.min(16,+cCount.value||6));cChannels.replaceChildren(...Array.from({length:cnt},(_,i)=>{const sel=mk("select");sel.id="cb_"+i;ROLES.forEach(r=>sel.add(new Option("CH "+(i+1)+": "+r,r)));sel.value=ROLES[Math.min(i,ROLES.length-1)];return sel;}));}
 function saveCustomFix(){const nm=cName.value.trim();if(!nm)return;const cnt=Math.max(1,Math.min(16,+cCount.value||6));data.custom_lib[nm]=Array.from({length:cnt},(_,i)=>document.getElementById("cb_"+i).value);cName.value="";save();render();}
 function importCatalog(name){data.custom_lib[name]=[...CATALOG[name]];save();render();stat.textContent="Added: "+name;}
@@ -106,15 +123,17 @@ function renderEasy(){
     const card=mk("div","card"),chs=lib[f.type]||["Dimmer"],s=f.start-1,di=chs.indexOf("Dimmer"),dimCh=di>=0?s+di:-1;
     card.append(mk("strong","",f.name+" ("+f.type+" - CH "+f.start+"-"+(s+chs.length)+")"));
     if(f.type==="BeamZ_JB90R"||chs.includes("Red")){
-      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Off","#000",[0,0,0]],["Red/Purple","#dc2626",[255,0,0]],["Green/Blue","#0284c7",[0,255,0]],["White/Orange","#d97706",[0,0,255]],["All On","#fff",[255,255,255]]]:[["Off","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]]];
-      if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);const gs=mk("select");Object.keys(GELS).forEach(g=>gs.add(new Option(g,g)));gs.onchange=()=>{if(GELS[gs.value])applyColors(fi,...GELS[gs.value]);};r1.append(gs);}
-      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg==="#fff")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
-      if(f.type!=="BeamZ_JB90R"){const rk=mk("div","row"),kl=mk("span","","White CCT: 3200K"),ks=mk("input");kl.style.width="125px";ks.type="range";ks.min=0;ks.max=KELVIN.length-1;ks.value=7;ks.oninput=()=>{const [k,g,b]=KELVIN[+ks.value];kl.textContent="White CCT: "+k+"K";applyColors(fi,255,g,b);};rk.append(kl,ks);card.append(rk);}
+      const sw=mk("div","swatch");sw.id="sw_"+fi;card.append(sw);
+      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Off","#000",[0,0,0]],["Red/Purple","#dc2626",[255,0,0]],["Green/Blue","#0284c7",[0,255,0]],["White/Orange","#d97706",[0,0,255]],["All On","#fff",[255,255,255]]]:[["Off","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["Yellow","#eab308",[255,255,0]],["Cyan","#06b6d4",[0,255,255]],["Purple","#9333ea",[180,0,255]],["Orange","#f97316",[255,100,0]],["2700K","#ffb14a",[255,166,70]],["5600K","#ffe4be",[255,212,152]]];
+      if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.id="pk_"+fi;pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);const gs=mk("select");Object.keys(GELS).forEach(g=>gs.add(new Option(g,g)));gs.onchange=()=>{if(GELS[gs.value])applyColors(fi,...GELS[gs.value]);};r1.append(gs);}
+      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(["#fff","#eab308","#06b6d4","#ffb14a","#ffe4be"].includes(bg))b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
+      if(f.type!=="BeamZ_JB90R"){const rk=mk("div","row"),kl=mk("span","","White CCT: 3200K"),ks=mk("input");kl.style.width="125px";ks.type="range";ks.min=0;ks.max=KELVIN.length-1;ks.value=4;ks.oninput=()=>{const [k,g,b]=KELVIN[+ks.value];kl.textContent="White CCT: "+k+"K";applyColors(fi,255,g,b);};rk.append(kl,ks);card.append(rk);}
     }
     if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Fast",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
-    chs.forEach((c,o)=>{const ch=s+o,fiIdx=chs.indexOf(c+" fine"),fineCh=fiIdx>=0?s+fiIdx:-1,autoD=["Red","Green","Blue","White","Amber","UV","Red/Purple","Green/Blue","White/Orange"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="90px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD,fineCh);rw.append(sp,sl,vl);card.append(rw);});
+    chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Red/Purple","Green/Blue","White/Orange"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="90px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
     return card;
   }));
+  updateSwatches();
 }
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}

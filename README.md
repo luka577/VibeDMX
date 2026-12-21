@@ -1,9 +1,9 @@
-﻿# ⚡ VibeDMX Studio (v1.6)
+﻿# ⚡ VibeDMX Studio (v1.7)
 
 A modern, lightweight, and user-friendly DMX512 lighting controller for Windows — built as a clean and intuitive alternative to complex lighting software.
 
-## 🆕 Latest Update (v1.6 - 2026-12-21)
-* **Calibrated 6-channel (16-bit CH 8-13) RGB fixture and synced fine channels**
+## 🆕 Latest Update (v1.7 - 2026-12-21)
+* **Fixed 6-channel RGB color mapping, added live color preview swatch, and expanded color presets on Control tab**
 
 ## ⚠️ Windows Defender / SmartScreen Notice
 Because **VibeDMX.exe** directly accesses system USB ports to communicate with DMX512 hardware and is not commercially code-signed, **Windows Defender / SmartScreen will likely flag or block it** when you download or run it.

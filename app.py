@@ -15,11 +15,11 @@ FLAG = os.path.join(DATA_DIR, "setup_v2.flag")
 DEFAULT_DATA = {
     "fixtures": [
         {"name": "BeamZ JB90R Star Ball", "type": "BeamZ_JB90R", "start": 1},
-        {"name": "Generic RGB Lamp (6ch)", "type": "RGB16", "start": 8}
+        {"name": "RGB Par (6ch)", "type": "RGB6", "start": 8}
     ],
     "scenes": {
-        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 0, 0, 100, 100, 255, 255] + [0]*499,
-        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 0, 0, 50, 50, 255, 255] + [0]*499,
+        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 0, 100, 255, 0, 0, 255] + [0]*499,
+        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 0, 50, 255, 0, 0, 255] + [0]*499,
         "All Off": [0]*512
     }
 }
@@ -37,31 +37,21 @@ def run_first_time_setup():
     tk.Label(root, text="Preparing USB-DMX drivers...", fg="#e2e8f0", bg="#0f1117", font=("Segoe UI", 10)).pack(pady=6)
     bar = ttk.Progressbar(root, length=360, mode="determinate")
     bar.pack(pady=10)
-
     def worker():
         try:
-            bar["value"] = 45
+            bar["value"] = 50
             base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
             src_dll = os.path.join(base, "libusb0.dll")
             if os.path.exists(src_dll):
                 try: shutil.copy2(src_dll, os.path.join(DATA_DIR, "libusb0.dll"))
                 except: pass
-            bar["value"] = 85
-            zadig_exe = os.path.join(DATA_DIR, "zadig-2.9.exe")
-            try:
-                if not os.path.exists(zadig_exe):
-                    urllib.request.urlretrieve("https://github.com", zadig_exe)
-                os.startfile(zadig_exe)
-            except: pass
             with open(FLAG, "w") as f: f.write("ok")
             bar["value"] = 100
-            time.sleep(0.6)
+            time.sleep(0.5)
         finally:
             root.after(0, root.destroy)
-
     threading.Thread(target=worker, daemon=True).start()
     root.mainloop()
-
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for folder in [base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"]:
@@ -146,9 +136,9 @@ class Api:
                 if d.get("fixtures"):
                     changed = False
                     for fx in d["fixtures"]:
-                        if fx.get("type") == "RGB":
-                            fx["type"] = "RGB16"
-                            fx["name"] = "Generic RGB Lamp (6ch)"
+                        if fx.get("type") in ("RGB", "RGB16"):
+                            fx["type"] = "RGB6"
+                            fx["name"] = "RGB Par (6ch)"
                             changed = True
                     if changed: self.save_data(d)
                     return d
