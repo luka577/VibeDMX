@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+*{box-sizing:border-box;font-family:'Segoe UI',sans-serif;user-select:none}
+body{margin:0;background:#0f1117;color:#e2e8f0;display:flex;flex-direction:column;height:100vh}
+header{background:#161b26;padding:10px 16px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #262f40;flex-wrap:wrap}
+h1{margin:0 auto 0 0;font-size:18px;color:#38bdf8;cursor:pointer}
+select,input,button{background:#1e2534;color:#f8fafc;border:1px solid #334155;padding:6px 10px;border-radius:8px;font-size:13px}
+button{cursor:pointer;font-weight:600} button:hover{background:#2b3548}
+.blue{background:#0284c7;border-color:#0284c7} .bo{background:#991b1b;border-color:#dc2626} .bo.active{background:#ef4444}
+.tabs{display:flex;gap:6px;padding:10px 16px 0;background:#131720;flex-wrap:wrap}
+.tab{padding:8px 14px;border-radius:8px 8px 0 0;background:#1a202e;border:1px solid #262f40;border-bottom:none;color:#94a3b8}
+.tab.active{background:#0f1117;color:#38bdf8;border-color:#38bdf8}
+main{flex:1;padding:16px;overflow-y:auto}
+.panel{display:none} .panel.active{display:block}
+.card{background:#161b26;border:1px solid #262f40;border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+input[type=range]{flex:1;accent-color:#38bdf8;cursor:pointer;min-width:110px}
+input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;cursor:pointer}
+.faders{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px}
+.fcol{background:#161b26;border:1px solid #262f40;border-radius:10px;padding:10px 6px;min-width:54px;display:flex;flex-direction:column;align-items:center}
+.fcol input[type=range]{writing-mode:vertical-lr;direction:rtl;height:220px;width:24px;margin:10px 0;min-width:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.sbtn{height:70px;font-size:15px;background:#1e293b;border:1px solid #38bdf855}
+</style>
+</head>
+<body>
+<header>
+<h1 onclick="clickLogo()">⚡ VibeDMX</h1>
+<label>Output: <select id="outPort" onchange="connOut()"><option value="">Laden...</option></select></label>
+<select id="proto" onchange="connOut()"><option value="opendmx">Open DMX / USB</option><option value="enttec_pro">Enttec Pro</option></select>
+<label>Input: <select id="inPort" onchange="connIn()"><option value="">Laden...</option></select></label>
+<button onclick="getPorts()">↻ Scan USB</button>
+<span id="stat" style="font-size:12px;color:#38bdf8">Wachten...</span>
+<label>Master: <input type="range" id="master" min="0" max="100" value="100" style="width:90px;min-width:90px" oninput="push()"></label>
+<button id="boBtn" class="bo" onclick="toggleBO()">BLACKOUT</button>
+</header>
+<div class="tabs">
+<button class="tab active" onclick="tab('easy',this)">🎛️ Bediening</button>
+<button class="tab" onclick="tab('scenes',this)">🚀 Scenes</button>
+<button class="tab" onclick="tab('desk',this)">🎚️ 32 Faders</button>
+<button class="tab" onclick="tab('patch',this)">💡 Lampen Library</button>
+<button id="secretTab" class="tab" style="display:none;border-color:#a855f7;color:#d8b4fe" onclick="tab('uni',this)">🔓 Universe (512)</button>
+</div>
+<main>
+<div id="easy" class="panel active"><div class="card row"><input id="scName" placeholder="Naam van scene..."><button class="blue" onclick="saveSc()">+ Opslaan als Scene</button></div><div id="easyList"></div></div>
+<div id="scenes" class="panel"><div id="scGrid" class="grid"></div></div>
+<div id="desk" class="panel"><div id="faders" class="faders"></div></div>
+<div id="patch" class="panel">
+<div class="card row">
+<select id="libType">
+<option value="BeamZ_JB90R">BeamZ JB90R Star Ball (7 ch)</option>
+<option value="RGB">Generic RGB Fader 8-bit (3 ch)</option>
+<option value="RGB16">Generic RGB Fader 16-bit (6 ch)</option>
+<option value="DimRGB">Dimmer + RGB Par (4 ch)</option>
+<option value="RGBDim">RGB + Dimmer Par (4 ch)</option>
+<option value="RGBW">RGBW LED Par (4 ch)</option>
+<option value="Dimmer">Generic Dimmer (1 ch)</option>
+<option value="MovingHead">Moving Head (6 ch)</option>
+</select>
+<input id="fixName" placeholder="Naam"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px">
+<button class="blue" onclick="addFix()">+ Toevoegen</button>
+</div><div id="patchList"></div>
+</div>
+<div id="uni" class="panel"><div id="uniBanks" class="row" style="margin-bottom:12px"></div><div id="uniFaders" class="faders"></div></div>
+</main>
+<script>
+const LIB={BeamZ_JB90R:["Dimmer","Rood/Paars","Groen/Blauw","Wit/Oranje","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
+let dmx=new Array(512).fill(0),bo=false,data={fixtures:[],scenes:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
+const api=()=>window.pywebview&&window.pywebview.api?window.pywebview.api:null;
+const save=()=>api()&&api().save_data(data);
+const mk=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!==undefined)e.textContent=txt;return e;};
+
+function clickLogo(){
+  vClicks++;clearTimeout(vTmr);
+  if(vClicks>=3){vClicks=0;const b=secretTab;b.style.display=b.style.display==="none"?"inline-block":"none";if(b.style.display!=="none"){buildUni();tab("uni",b);}}
+  else vTmr=setTimeout(()=>vClicks=0,1000);
+}
+
+const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();buildDesk();render();}},250);
+
+async function getPorts(){
+  if(!api())return;
+  const r=await api().scan_all();
+  outPort.replaceChildren(new Option("-- Kies Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));
+  inPort.replaceChildren(new Option("-- Kies Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));
+  stat.textContent=r.outs.length+" poort(en)";
+}
+const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.value,proto.value));
+const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
+function tab(id,b){document.querySelectorAll('.panel,.tab').forEach(e=>e.classList.remove('active'));document.getElementById(id).classList.add('active');b.classList.add('active');}
+function sync(c){const v=dmx[c];['val_','dv_','uv_'].forEach(p=>{const e=document.getElementById(p+c);if(e)e.textContent=v;});['sl_','ds_','us_'].forEach(p=>{const e=document.getElementById(p+c);if(e&&+e.value!==v)e.value=v;});}
+function setCh(c,v,dimCh=-1){dmx[c]=+v;sync(c);if(dimCh>=0&&+v>0&&dmx[dimCh]===0){dmx[dimCh]=255;sync(dimCh);}push();}
+function applyColors(fi,c1,c2,c3){const f=data.fixtures[fi],chs=LIB[f.type],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Rood/Paars","Groen/Blauw","Wit/Oranje"]:["Red","Green","Blue"];[[k[0],c1],[k[1],c2],[k[2],c3],["Dimmer",(c1+c2+c3===0)?0:255]].forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});push();}
+function push(){if(lock||!api())return;lock=true;setTimeout(()=>{lock=false;const m=master.value/100;api().update_dmx(bo?new Array(512).fill(0):dmx.map(v=>Math.round(v*m)));},20);}
+function toggleBO(){bo=!bo;boBtn.classList.toggle('active',bo);push();}
+function addFix(){const type=libType.value,name=fixName.value||type+" "+(data.fixtures.length+1),start=+fixCh.value||1;data.fixtures.push({name,type,start});fixName.value="";fixCh.value=start+LIB[type].length;save();render();}
+function saveSc(){const n=scName.value||"Scene "+(Object.keys(data.scenes).length+1);data.scenes[n]=[...dmx];scName.value="";save();renderSc();}
+function loadSc(n){const s=data.scenes[n];for(let i=0;i<512;i++){dmx[i]=s[i]||0;sync(i);}push();}
+
+function makeCol(i,vp,sp){
+  const col=mk("div","fcol"),sm=mk("small","",dmx[i]),sl=mk("input"),st=mk("strong","",i+1);
+  sm.id=vp+i;sl.id=sp+i;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[i];
+  sl.oninput=()=>setCh(i,sl.value);col.append(sm,sl,st);return col;
+}
+function buildDesk(){faders.replaceChildren(...Array.from({length:32},(_,i)=>makeCol(i,"dv_","ds_")));}
+function buildUni(){
+  uniBanks.replaceChildren(...Array.from({length:8},(_,b)=>{
+    const btn=mk("button",b===uniBank?"blue":"",(b*64+1)+"-"+((b+1)*64));
+    btn.onclick=()=>{uniBank=b;buildUni();};return btn;
+  }));
+  uniFaders.replaceChildren(...Array.from({length:64},(_,k)=>makeCol(uniBank*64+k,"uv_","us_")));
+}
+function renderEasy(){
+  if(!data.fixtures.length){easyList.replaceChildren(mk("p","","Ga naar 'Lampen Library' om lampen toe te voegen."));return;}
+  easyList.replaceChildren(...data.fixtures.map((f,fi)=>{
+    const card=mk("div","card"),chs=LIB[f.type],s=f.start-1,di=chs.indexOf("Dimmer"),dimCh=di>=0?s+di:-1;
+    card.append(mk("strong","",f.name+" ("+f.type+" - CH "+f.start+"-"+(s+chs.length)+")"));
+    if(f.type==="BeamZ_JB90R"||chs.includes("Red")){
+      const r1=mk("div","row");
+      const preset=f.type==="BeamZ_JB90R"?[["Uit","#000",[0,0,0]],["Rood/Paars","#dc2626",[255,0,0]],["Groen/Blauw","#0284c7",[0,255,0]],["Wit/Oranje","#d97706",[0,0,255]],["Alles","#fff",[255,255,255]]]:[["Uit","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["White","#fff",[255,255,255]]];
+      if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);}
+      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg==="#fff")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});
+      card.append(r1);
+    }
+    if(f.type==="BeamZ_JB90R"){
+      const r2=mk("div","row");r2.append(mk("small","","Motor:"));
+      [["Stop",0],["Random",60],["Snel",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});
+      card.append(r2);
+    }
+    chs.forEach((c,o)=>{
+      const ch=s+o,autoD=(c!=="Dimmer"&&c!=="Motor"&&c!=="Program"&&c!=="Pan"&&c!=="Tilt")?dimCh:-1;
+      const rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);
+      sp.style.width="85px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];
+      vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";
+      sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);
+    });
+    return card;
+  }));
+}
+function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
+function renderPatch(){patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
+function render(){renderEasy();renderSc();renderPatch();}
+</script>
+</body>
+</html>
