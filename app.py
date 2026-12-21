@@ -22,7 +22,7 @@ PROJ = os.path.join(DATA_DIR, "vibedmx_data.json")
 TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
 
 CID = "eb8ebea8c87a411d85c811c0b9588315"
-REDIR = "http://" + "127.0.0.1" + ":8888/callback"
+REDIR = "http://127.0.0.1:8888/callback"
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
