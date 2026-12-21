@@ -1,4 +1,4 @@
-import os, sys, json, time, shutil, threading, subprocess, urllib.request, winreg, webview, serial
+import os, sys, json, time, shutil, threading, urllib.request, webview, serial
 import serial.tools.list_ports
 
 try:
@@ -15,12 +15,12 @@ FLAG = os.path.join(DATA_DIR, "setup_v2.flag")
 DEFAULT_DATA = {
     "fixtures": [
         {"name": "BeamZ JB90R Star Ball", "type": "BeamZ_JB90R", "start": 1},
-        {"name": "Generic RGB Lamp", "type": "RGB", "start": 8}
+        {"name": "Generic RGB Lamp (6ch)", "type": "RGB16", "start": 8}
     ],
     "scenes": {
-        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 0, 100, 255] + [0]*502,
-        "Chill Blauw": [255, 0, 255, 0, 0, 60, 0, 0, 50, 255] + [0]*502,
-        "Alles Uit": [0]*512
+        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 0, 0, 100, 100, 255, 255] + [0]*499,
+        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 0, 0, 50, 50, 255, 255] + [0]*499,
+        "All Off": [0]*512
     }
 }
 
@@ -29,25 +29,24 @@ def run_first_time_setup():
     import tkinter as tk
     from tkinter import ttk
     root = tk.Tk()
-    root.title("VibeDMX Studio - Installatie")
-    root.geometry("440x190")
+    root.title("VibeDMX Studio - Setup")
+    root.geometry("440x180")
     root.configure(bg="#0f1117")
     root.resizable(False, False)
-    tk.Label(root, text="⚡ VibeDMX Eerste Installatie", fg="#38bdf8", bg="#0f1117", font=("Segoe UI", 14, "bold")).pack(pady=(18, 6))
-    lbl = tk.Label(root, text="Systeembestanden & USB-driver klaarzetten...", fg="#e2e8f0", bg="#0f1117", font=("Segoe UI", 10))
-    lbl.pack(pady=6)
+    tk.Label(root, text="⚡ VibeDMX First-Time Setup", fg="#38bdf8", bg="#0f1117", font=("Segoe UI", 14, "bold")).pack(pady=(18, 6))
+    tk.Label(root, text="Preparing USB-DMX drivers...", fg="#e2e8f0", bg="#0f1117", font=("Segoe UI", 10)).pack(pady=6)
     bar = ttk.Progressbar(root, length=360, mode="determinate")
     bar.pack(pady=10)
 
     def worker():
         try:
-            bar["value"] = 40
+            bar["value"] = 45
             base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
             src_dll = os.path.join(base, "libusb0.dll")
             if os.path.exists(src_dll):
                 try: shutil.copy2(src_dll, os.path.join(DATA_DIR, "libusb0.dll"))
                 except: pass
-            bar["value"] = 80
+            bar["value"] = 85
             zadig_exe = os.path.join(DATA_DIR, "zadig-2.9.exe")
             try:
                 if not os.path.exists(zadig_exe):
@@ -56,7 +55,7 @@ def run_first_time_setup():
             except: pass
             with open(FLAG, "w") as f: f.write("ok")
             bar["value"] = 100
-            time.sleep(0.8)
+            time.sleep(0.6)
         finally:
             root.after(0, root.destroy)
 
@@ -115,41 +114,51 @@ class Api:
             except: pass
             self.out_ser = None
         self.udmx_dev, self.out_type = None, "none"
-        if not dev_id: return "Geen output"
+        if not dev_id: return "No output"
         if dev_id.startswith("udmx:"):
             try:
                 _, bname, vid, pid = dev_id.split(":")
                 be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
                 dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
-                if not dev: return "uDMX niet gevonden"
+                if not dev: return "uDMX not found"
                 try: dev.set_configuration()
                 except: pass
                 self.udmx_dev, self.out_type, self.dirty = dev, "udmx", True
-                return "uDMX Verbonden!"
-            except Exception as e: return f"uDMX Fout: {e}"
+                return "uDMX Connected!"
+            except Exception as e: return f"uDMX Error: {e}"
         elif dev_id.startswith("com:"):
             port = dev_id.split(":", 1)[1]
             try:
                 self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
                 self.out_type, self.dirty = proto, True
-                return f"Verbonden: {port}"
-            except Exception as e: return f"COM Fout: {e}"
+                return f"Connected: {port}"
+            except Exception as e: return f"COM Error: {e}"
 
-    def set_input(self, dev_id): return "Input klaar"
+    def set_input(self, dev_id): return "Input ready"
     def update_dmx(self, vals):
         for i, v in enumerate(vals[:512]): self.dmx[i] = max(0, min(255, int(v)))
         self.dirty = True
+
     def load_data(self):
         if os.path.exists(PROJ):
             try:
-                with open(PROJ, "r") as f:
-                    d = json.load(f)
-                    if d.get("fixtures"): return d
+                with open(PROJ, "r") as f: d = json.load(f)
+                if d.get("fixtures"):
+                    changed = False
+                    for fx in d["fixtures"]:
+                        if fx.get("type") == "RGB":
+                            fx["type"] = "RGB16"
+                            fx["name"] = "Generic RGB Lamp (6ch)"
+                            changed = True
+                    if changed: self.save_data(d)
+                    return d
             except: pass
         self.save_data(DEFAULT_DATA)
         return DEFAULT_DATA
+
     def save_data(self, data):
         with open(PROJ, "w") as f: json.dump(data, f)
+
     def _dmx_loop(self):
         last_send = 0
         while self.running:
