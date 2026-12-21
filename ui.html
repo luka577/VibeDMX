@@ -73,6 +73,7 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 <script>
 const BASE_LIB={BeamZ_JB90R:["Dimmer","Rood/Paars","Groen/Blauw","Wit/Oranje","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
 const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56 (7ch)":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile Plus":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7 (7ch)":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56 (5ch)":["Mode","Red","Green","Blue","Dimmer"],"Eurolite LED TMH-8 Spot":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Pan/Tilt Speed"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine (1ch)":["Fog Output"],"Generic Laser RG (5ch)":["Mode","Pattern","X-Pos","Y-Pos","Speed"]};
+const GELS={"-- Astera Kelvin & LEE/Rosco Gels --":null,"1800 K (Candle)":[255,133,25],"2200 K (Warm Dim)":[255,150,47],"2700 K (Warm White)":[255,166,70],"3000 K (Halogen)":[255,174,81],"3200 K (Studio Tungsten)":[255,178,89],"4000 K (Neutral White)":[255,193,115],"5000 K (Cool Daylight)":[255,206,140],"5600 K (Daylight)":[255,212,152],"6500 K (Overcast Sky)":[255,219,167],"8000 K (Ice White)":[255,228,187],"10000 K (Blue Sky)":[255,235,204],"LEE 002 Rose Pink":[255,107,95],"LEE 004 Medium Bastard Amber":[255,148,65],"LEE 010 Medium Yellow":[255,173,0],"LEE 019 Fire":[255,69,0],"LEE 021 Gold Amber":[255,107,0],"LEE 026 Bright Red":[255,30,0],"LEE 036 Medium Pink":[255,130,78],"LEE 046 Dark Magenta":[255,44,49],"LEE 049 Medium Purple":[255,53,119],"LEE 058 Lavender":[255,143,199],"LEE 068 Sky Blue":[96,230,255],"LEE 071 Tokyo Blue":[0,71,255],"LEE 079 Just Blue":[0,180,255],"LEE 088 Lime Green":[255,207,30],"LEE 105 Orange":[255,120,0],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 119 Dark Blue":[0,160,255],"LEE 120 Deep Blue":[0,118,255],"LEE 121 LEE Green":[255,235,37],"LEE 124 Dark Green":[107,255,69],"LEE 126 Mauve":[255,38,126],"LEE 128 Bright Pink":[255,60,80],"LEE 139 Primary Green":[96,255,0],"LEE 164 Flame Red":[255,68,8],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255],"LEE 201 Full CT Blue":[255,212,152],"LEE 204 Full CT Orange":[255,150,42],"Rosco R27 Medium Red":[255,39,11],"Rosco R80 Primary Blue":[0,233,255],"Rosco R358 Rose Indigo":[255,122,197],"Rosco R4990 CalColor 90 Lavender":[198,165,255]};
 const ROLES=["Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
 
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:[],scenes:{},custom_lib:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
@@ -125,21 +126,22 @@ function renderEasy(){
     const card=mk("div","card"),chs=lib[f.type]||["Dimmer"],s=f.start-1,di=chs.indexOf("Dimmer"),dimCh=di>=0?s+di:-1;
     card.append(mk("strong","",f.name+" ("+f.type+" - CH "+f.start+"-"+(s+chs.length)+")"));
     if(f.type==="BeamZ_JB90R"||chs.includes("Red")){
-      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Uit","#000",[0,0,0]],["Rood/Paars","#dc2626",[255,0,0]],["Groen/Blauw","#0284c7",[0,255,0]],["Wit/Oranje","#d97706",[0,0,255]],["Alles","#fff",[255,255,255]]]:[["Uit","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["White","#fff",[255,255,255]]];
-      if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);}
-      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg==="#fff")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
+      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Uit","#000",[0,0,0]],["Rood/Paars","#dc2626",[255,0,0]],["Groen/Blauw","#0284c7",[0,255,0]],["Wit/Oranje","#d97706",[0,0,255]],["Alles","#fff",[255,255,255]]]:[["Uit","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["2700K","#ffb14a",[255,166,70]],["5600K","#ffe4be",[255,212,152]]];
+      if(f.type!=="BeamZ_JB90R"){
+        const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);
+        const gs=mk("select");Object.keys(GELS).forEach(g=>gs.add(new Option(g,g)));
+        gs.onchange=()=>{if(GELS[gs.value])applyColors(fi,...GELS[gs.value]);};r1.append(gs);
+      }
+      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg!=="#000"&&bg!=="#dc2626"&&bg!=="#2563eb"&&bg!=="#0284c7")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
     }
-    if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Snel",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
-    chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Rood/Paars","Groen/Blauw","Wit/Oranje"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="85px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
-    return card;
-  }));
+if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Snel",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
+chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Rood/Paars","Groen/Blauw","Wit/Oranje"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="85px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
+return card;
+}));
 }
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){
-  const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));
-  patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));
+const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));
+patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));
 }
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
-</script>
-</body>
-</html>
