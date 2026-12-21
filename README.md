@@ -1,16 +1,16 @@
 ﻿# ⚡ VibeDMX Studio
 
-Een moderne, gebruiksvriendelijke DMX512 lichtcontroller voor Windows — ontworpen als een simpel en strak alternatief voor QLC+.
+A modern, lightweight, and user-friendly DMX512 lighting controller for Windows — built as a clean and intuitive alternative to complex lighting software.
 
-## ✨ Functies
-* **Makkelijke Bediening:** Directe kleurknoppen, kleurkiezer en individuele faders per lamp.
-* **Ingebouwde Lampen Library:** Inclusief presets voor o.a. *BeamZ JB90R Mini Star Ball (7 ch)*, *Generic RGB/RGBW LED Pars*, *Dimmers* en *Moving Heads*.
-* **Scenes & Live Knoppenbord:** Sla je favoriete lichtstanden op en roep ze met één klik weer op.
-* **Simple Desk & Verborgen Universe:** 32 directe kanaalfaders + een verborgen 512-kanaals Universe-modus (klik 3x op het `⚡ VibeDMX` logo linksboven).
-* **USB-DMX Ondersteuning:** Werkt met uDMX (USB-DMX512 kabels), Enttec Open DMX en Enttec DMX USB Pro.
+## ✨ Features
+* **Easy Fixture Control:** Instant color presets, a live color picker, and individual channel faders for every patched light.
+* **Built-in Fixture Library:** Includes ready-to-use profiles for *BeamZ JB90R Mini Star Ball (7 ch)*, *Generic RGB/RGBW LED Pars*, *Dimmers*, and *Moving Heads*.
+* **Scenes & Live Board:** Save your favorite lighting looks and trigger them with a single click.
+* **Simple Desk & Hidden 512-Channel Universe:** 32 quick-access faders plus a hidden full 512-channel DMX universe mode (click the `⚡ VibeDMX` logo 3 times to unlock).
+* **Broad USB-DMX Compatibility:** Supports standard USB-to-DMX512 interfaces (uDMX, Open DMX, and DMX USB Pro).
 
-## 🚀 Installatie & Gebruik
-1. Download **VibeDMX.exe** direct uit deze repository.
-2. Start VibeDMX.exe (bij de eerste keer opstarten worden benodigde drivers en systeembestanden automatisch klaargezet).
-3. *Gebruik je een merkloze USB-DMX512 (uDMX) kabel?* Installeer dan eenmalig via **Zadig** de `libusb-win32` driver voor het apparaat `uDMX`.
-4. Klik in VibeDMX op **↻ Scan USB**, kies je output en bedien je lampen!
+## 🚀 Installation & Quick Start
+1. Download **VibeDMX.exe** directly from this repository.
+2. Run VibeDMX.exe (on first launch, required runtime components and USB driver utilities are set up automatically).
+3. If your USB-DMX interface requires a generic USB driver on Windows, select your device in the included driver tool and install **libusb-win32** (or use your interface's standard COM port driver).
+4. Click **↻ Scan USB**, select your output device, and start controlling your lights!
