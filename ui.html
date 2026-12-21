@@ -27,8 +27,8 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 .fcol input[type=range]{writing-mode:vertical-lr;direction:rtl;height:210px;width:24px;margin:8px 0;min-width:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
 .sbtn{height:70px;font-size:15px;background:#1e293b;border:1px solid #38bdf855}
-.cat-list{max-height:220px;overflow-y:auto;margin-top:10px;border-top:1px solid #262f40;padding-top:8px}
-.cat-item{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:#111622;border-radius:8px;margin-bottom:6px}
+.cat-list{max-height:200px;overflow-y:auto;margin-top:8px}
+.cat-item{display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#111622;border-radius:8px;margin-bottom:5px}
 </style>
 </head>
 <body>
@@ -54,28 +54,18 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 <div id="easy" class="panel active"><div class="card row"><input id="scName" placeholder="Naam van scene..."><button class="blue" onclick="saveSc()">+ Opslaan als Scene</button></div><div id="easyList"></div></div>
 <div id="scenes" class="panel"><div id="scGrid" class="grid"></div></div>
 <div id="desk" class="panel"><div class="card row" style="margin-top:0"><button class="bo" onclick="zeroDesk()">⏹ Alles Uit (32 Faders)</button></div><div id="faders" class="faders"></div></div>
-<div id="patch" class="panel">
-<div class="card row">
-<select id="libType"></select>
-<input id="fixName" placeholder="Naam (bijv. Par Links)"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px">
-<button class="blue" onclick="addFix()">+ Toevoegen</button>
-</div><div id="patchList"></div>
-</div>
+<div id="patch" class="panel"><div class="card row"><select id="libType"></select><input id="fixName" placeholder="Naam"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px"><button class="blue" onclick="addFix()">+ Toevoegen</button></div><div id="patchList"></div></div>
 <div id="studio" class="panel">
-<div class="card"><strong>🌐 Online / Lightkey & WTOOLS Fixture Catalogus</strong>
-<div class="row"><input id="catSearch" placeholder="Zoek merk of lamp..." style="flex:1" oninput="renderCatalog()"></div>
-<div id="catList" class="cat-list"></div></div>
-<div class="card"><strong>🔧 Custom Fixture Builder</strong>
-<div class="row"><input id="cName" placeholder="Merk + Model" style="flex:1"><label>Kanalen: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Opslaan</button></div>
-<div id="cChannels" class="row"></div></div>
+<div class="card"><strong>🌐 Fixture Catalogus</strong><div class="row"><input id="catSearch" placeholder="Zoek merk of lamp..." style="flex:1" oninput="renderCatalog()"></div><div id="catList" class="cat-list"></div></div>
+<div class="card"><strong>🔧 Custom Fixture Builder</strong><div class="row"><input id="cName" placeholder="Merk + Model" style="flex:1"><label>Kanalen: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Opslaan</button></div><div id="cChannels" class="row"></div></div>
 <div id="customList"></div>
 </div>
 <div id="uni" class="panel"><div id="uniBanks" class="row" style="margin-bottom:12px"></div><div id="uniFaders" class="faders"></div></div>
 </main>
 <script>
 const BASE_LIB={BeamZ_JB90R:["Dimmer","Rood/Paars","Groen/Blauw","Wit/Oranje","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
-const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56 (7ch)":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile Plus":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7 (7ch)":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56 (5ch)":["Mode","Red","Green","Blue","Dimmer"],"Eurolite LED TMH-8 Spot":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Pan/Tilt Speed"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine (1ch)":["Fog Output"],"Generic Laser RG (5ch)":["Mode","Pattern","X-Pos","Y-Pos","Speed"]};
-const GELS={"-- Astera Kelvin & Gels --":null,"1800 K":[255,133,25],"2200 K":[255,150,47],"2700 K":[255,166,70],"3000 K":[255,174,81],"3200 K":[255,178,89],"4000 K":[255,193,115],"5600 K":[255,212,152],"6500 K":[255,219,167],"8000 K":[255,228,187],"LEE 004 Bastard Amber":[255,148,65],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 058 Lavender":[255,143,199],"LEE 071 Tokyo Blue":[0,71,255],"LEE 079 Just Blue":[0,180,255],"LEE 105 Orange":[255,120,0],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 164 Flame Red":[255,68,8],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255],"Rosco R80 Primary Blue":[0,233,255]};
+const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56":["Mode","Red","Green","Blue","Dimmer"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine":["Fog Output"]};
+const GELS={"-- Astera Kelvin & Gels --":null,"1800 K":[255,133,25],"2700 K":[255,166,70],"3200 K":[255,178,89],"4000 K":[255,193,115],"5600 K":[255,212,152],"6500 K":[255,219,167],"LEE 004 Bastard Amber":[255,148,65],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 071 Tokyo Blue":[0,71,255],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255]};
 const ROLES=["Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
 
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:[],scenes:{},custom_lib:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
@@ -114,7 +104,7 @@ function renderCatalog(){
   }));
   customList.replaceChildren(...Object.entries(data.custom_lib||{}).map(([name,chs])=>{
     const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{delete data.custom_lib[name];save();render();};
-    c.append(mk("strong","",name+" ("+chs.length+" ch: "+chs.join(", ")+")"),b);return c;
+    c.append(mk("strong","",name+" ("+chs.length+" ch)"),b);return c;
   }));
 }
 
@@ -141,3 +131,4 @@ function renderEasy(){
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
+</script>
