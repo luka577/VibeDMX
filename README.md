@@ -3,7 +3,7 @@
 A modern, lightweight, and user-friendly DMX512 lighting controller for Windows — built as a clean and intuitive alternative to complex lighting software.
 
 ## 🆕 Latest Update (v1.7 - 2026-12-21)
-* **Fixed 6-channel RGB color mapping, added live color preview swatch, and expanded color presets on Control tab**
+* **Organized hotfixes and updates into dedicated updates/ folder; calibrated 6-channel RGB control**
 
 ## ⚠️ Windows Defender / SmartScreen Notice
 Because **VibeDMX.exe** directly accesses system USB ports to communicate with DMX512 hardware and is not commercially code-signed, **Windows Defender / SmartScreen will likely flag or block it** when you download or run it.
