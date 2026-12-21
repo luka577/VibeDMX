@@ -23,9 +23,9 @@ TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
 
 CID = "eb8ebea8c87a411d85c811c0b9588315"
 REDIR = "http://" + "127.0.0.1" + ":8888/callback"
-AUTH_URL = "https://" + "https://spotify.com" + "/authorize"
-TOKEN_URL = "https://" + "https://spotify.com" + "/api/token"
-PLAYER_URL = "https://" + "https://spotify.com" + "/v1/me/player"
+AUTH_URL = "https://accounts." + "https://spotify.com"
+TOKEN_URL = "https://accounts." + "https://spotify.com"
+PLAYER_URL = "https://api." + "https://spotify.com"
 
 DEFAULT_DATA = {
     "fixtures": [
