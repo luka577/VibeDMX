@@ -12,7 +12,6 @@ button{cursor:pointer;font-weight:600} button:hover{background:#2b3548}
 .blue{background:#0284c7;border-color:#0284c7} .green{background:#16a34a;border-color:#16a34a}
 .bo{background:#991b1b;border-color:#dc2626} .bo.active{background:#ef4444}
 .zbtn{background:#991b1b;border-color:#dc2626;padding:2px 8px;font-size:11px;margin-top:5px;border-radius:5px}
-.zbtn:hover{background:#dc2626}
 .tabs{display:flex;gap:6px;padding:10px 16px 0;background:#131720;flex-wrap:wrap}
 .tab{padding:8px 14px;border-radius:8px 8px 0 0;background:#1a202e;border:1px solid #262f40;border-bottom:none;color:#94a3b8}
 .tab.active{background:#0f1117;color:#38bdf8;border-color:#38bdf8}
@@ -65,7 +64,8 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 <script>
 const BASE_LIB={BeamZ_JB90R:["Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
 const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56":["Mode","Red","Green","Blue","Dimmer"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine":["Fog Output"]};
-const GELS={"-- Astera Kelvin & Gels --":null,"1800 K":[255,133,25],"2700 K":[255,166,70],"3200 K":[255,178,89],"4000 K":[255,193,115],"5600 K":[255,212,152],"6500 K":[255,219,167],"LEE 004 Bastard Amber":[255,148,65],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 071 Tokyo Blue":[0,71,255],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255]};
+const KELVIN=[[1750,131,22],[1800,133,25],[1900,138,31],[2000,142,36],[2200,150,47],[2400,157,56],[2700,166,70],[3000,174,81],[3200,178,89],[3500,184,99],[4000,193,115],[4500,200,128],[5000,206,140],[5600,212,152],[6000,216,159],[6500,219,167],[7000,223,175],[8000,228,187],[9000,232,196],[10000,235,204],[12000,240,216],[15000,245,228],[20000,250,240]];
+const GELS={"-- LEE & Rosco Gels (Astera) --":null,"LEE 002 Rose Pink":[255,107,95],"LEE 004 Bastard Amber":[255,148,65],"LEE 010 Medium Yellow":[255,173,0],"LEE 015 Deep Straw":[255,144,0],"LEE 019 Fire":[255,69,0],"LEE 021 Gold Amber":[255,107,0],"LEE 026 Bright Red":[255,30,0],"LEE 036 Medium Pink":[255,130,78],"LEE 046 Dark Magenta":[255,44,49],"LEE 049 Medium Purple":[255,53,119],"LEE 058 Lavender":[255,143,199],"LEE 068 Sky Blue":[96,230,255],"LEE 071 Tokyo Blue":[0,71,255],"LEE 079 Just Blue":[0,180,255],"LEE 088 Lime Green":[255,207,30],"LEE 105 Orange":[255,120,0],"LEE 106 Primary Red":[255,41,0],"LEE 113 Magenta":[255,43,39],"LEE 115 Peacock Blue":[116,255,156],"LEE 119 Dark Blue":[0,160,255],"LEE 120 Deep Blue":[0,118,255],"LEE 121 LEE Green":[255,235,37],"LEE 124 Dark Green":[107,255,69],"LEE 126 Mauve":[255,38,126],"LEE 128 Bright Pink":[255,60,80],"LEE 139 Primary Green":[96,255,0],"LEE 158 Deep Orange":[255,108,0],"LEE 164 Flame Red":[255,68,8],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255],"LEE 201 Full CT Blue":[255,212,152],"LEE 204 Full CT Orange":[255,150,42],"Rosco R27 Medium Red":[255,39,11],"Rosco R46 Magenta":[255,57,43],"Rosco R59 Indigo":[202,147,255],"Rosco R80 Primary Blue":[0,233,255],"Rosco R91 Primary Green":[183,255,75],"Rosco R2001 Storaro Red":[255,56,7],"Rosco R2004 Storaro Green":[169,255,27],"Rosco R2006 Storaro Azure":[0,234,255],"Rosco R2008 Storaro Indigo":[215,183,255]};
 const ROLES=["Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
 
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:[],scenes:{},custom_lib:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
@@ -75,7 +75,6 @@ const getLib=()=>({...BASE_LIB,...(data.custom_lib||{})});
 const mk=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!==undefined)e.textContent=txt;return e;};
 
 function clickLogo(){vClicks++;clearTimeout(vTmr);if(vClicks>=3){vClicks=0;const b=secretTab;b.style.display=b.style.display==="none"?"inline-block":"none";if(b.style.display!=="none"){buildUni();tab("uni",b);}}else vTmr=setTimeout(()=>vClicks=0,1000);}
-
 const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();if(!data.custom_lib)data.custom_lib={};buildDesk();buildBuilder();render();}},250);
 
 async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));stat.textContent=r.outs.length+" port(s)";}
@@ -98,14 +97,8 @@ function importCatalog(name){data.custom_lib[name]=[...CATALOG[name]];save();ren
 
 function renderCatalog(){
   const q=(catSearch.value||"").toLowerCase();
-  catList.replaceChildren(...Object.entries(CATALOG).filter(([n,c])=>n.toLowerCase().includes(q)||c.join(" ").toLowerCase().includes(q)).map(([name,chs])=>{
-    const row=mk("div","cat-item"),added=!!data.custom_lib[name],btn=mk("button",added?"":"blue",added?"✓ In Library":"+ Import");
-    btn.onclick=()=>importCatalog(name);row.append(mk("span","",name+" ("+chs.length+" ch)"),btn);return row;
-  }));
-  customList.replaceChildren(...Object.entries(data.custom_lib||{}).map(([name,chs])=>{
-    const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{delete data.custom_lib[name];save();render();};
-    c.append(mk("strong","",name+" ("+chs.length+" ch)"),b);return c;
-  }));
+  catList.replaceChildren(...Object.entries(CATALOG).filter(([n,c])=>n.toLowerCase().includes(q)||c.join(" ").toLowerCase().includes(q)).map(([name,chs])=>{const row=mk("div","cat-item"),added=!!data.custom_lib[name],btn=mk("button",added?"":"blue",added?"✓ In Library":"+ Import");btn.onclick=()=>importCatalog(name);row.append(mk("span","",name+" ("+chs.length+" ch)"),btn);return row;}));
+  customList.replaceChildren(...Object.entries(data.custom_lib||{}).map(([name,chs])=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{delete data.custom_lib[name];save();render();};c.append(mk("strong","",name+" ("+chs.length+" ch)"),b);return c;}));
 }
 
 function makeCol(i,vp,sp){const col=mk("div","fcol"),sm=mk("small","",dmx[i]),sl=mk("input"),st=mk("strong","",i+1),zb=mk("button","zbtn","Off");sm.id=vp+i;sl.id=sp+i;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[i];sl.oninput=()=>setCh(i,sl.value);zb.onclick=()=>setCh(i,0);col.append(sm,sl,st,zb);return col;}
@@ -119,18 +112,16 @@ function renderEasy(){
     const card=mk("div","card"),chs=lib[f.type]||["Dimmer"],s=f.start-1,di=chs.indexOf("Dimmer"),dimCh=di>=0?s+di:-1;
     card.append(mk("strong","",f.name+" ("+f.type+" - CH "+f.start+"-"+(s+chs.length)+")"));
     if(f.type==="BeamZ_JB90R"||chs.includes("Red")){
-      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Off","#000",[0,0,0]],["Red/Purple","#dc2626",[255,0,0]],["Green/Blue","#0284c7",[0,255,0]],["White/Orange","#d97706",[0,0,255]],["All On","#fff",[255,255,255]]]:[["Off","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["2700K","#ffb14a",[255,166,70]],["5600K","#ffe4be",[255,212,152]]];
+      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Off","#000",[0,0,0]],["Red/Purple","#dc2626",[255,0,0]],["Green/Blue","#0284c7",[0,255,0]],["White/Orange","#d97706",[0,0,255]],["All On","#fff",[255,255,255]]]:[["Off","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]]];
       if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);const gs=mk("select");Object.keys(GELS).forEach(g=>gs.add(new Option(g,g)));gs.onchange=()=>{if(GELS[gs.value])applyColors(fi,...GELS[gs.value]);};r1.append(gs);}
-      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg!=="#000"&&bg!=="#dc2626"&&bg!=="#2563eb"&&bg!=="#0284c7")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
-    }
-    if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Fast",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
-    chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Red/Purple","Green/Blue","White/Orange"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="90px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
-    return card;
-  }));
+      preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg==="#fff")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
+if(f.type!=="BeamZ_JB90R"){const rk=mk("div","row"),kl=mk("span","","White CCT: 3200K"),ks=mk("input");kl.style.width="125px";ks.type="range";ks.min=0;ks.max=KELVIN.length-1;ks.value=8;ks.oninput=()=>{const [k,g,b]=KELVIN[+ks.value];kl.textContent="White CCT: "+k+"K";applyColors(fi,255,g,b);};rk.append(kl,ks);card.append(rk);}
+}
+if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Fast",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
+chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Red/Purple","Green/Blue","White/Orange"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="90px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
+return card;
+}));
 }
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
-</script>
-</body>
-</html>
