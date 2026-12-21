@@ -1,6 +1,9 @@
-﻿# ⚡ VibeDMX Studio
+﻿# ⚡ VibeDMX Studio (v1.6)
 
 A modern, lightweight, and user-friendly DMX512 lighting controller for Windows — built as a clean and intuitive alternative to complex lighting software.
+
+## 🆕 Latest Update (v1.6 - 2026-12-21)
+* **Calibrated 6-channel (16-bit CH 8-13) RGB fixture and synced fine channels**
 
 ## ⚠️ Windows Defender / SmartScreen Notice
 Because **VibeDMX.exe** directly accesses system USB ports to communicate with DMX512 hardware and is not commercially code-signed, **Windows Defender / SmartScreen will likely flag or block it** when you download or run it.
@@ -11,7 +14,8 @@ Because **VibeDMX.exe** directly accesses system USB ports to communicate with D
 3. You can also inspect the full source code (`app.py` and `ui.html`) in this repository and build the `.exe` yourself.
 
 ## ✨ Features
-* **Pro Color & White Control:** Includes a live color picker, quick presets, a **White CCT Kelvin slider (1750K–20000K)**, and **LEE & Rosco theater color gels** using calibrated Astera DMX RGB values.
+* **Pro Color & White Control:** Live color picker, quick presets, a **White CCT Kelvin slider (1750K–20000K)**, and **LEE & Rosco theater color gels** using calibrated Astera DMX RGB values.
+* **Calibrated Default Setup:** Pre-configured for a **7-channel BeamZ JB90R (CH 1–7)** and a **6-channel 16-bit RGB fixture (CH 8–13)** with automatic fine-channel syncing.
 * **Fixture Studio:** Search and import built-in fixture profiles or create custom DMX fixtures (1–16 channels) from scratch.
 * **32 Faders with Quick Reset:** Direct channel sliders with individual **Off** buttons under every fader plus a one-click **All Off** reset button.
 * **Hidden 512-Channel Universe:** Click the `⚡ VibeDMX` logo 3 times to unlock full 512-channel DMX universe control.
