@@ -1,3 +1,6 @@
+import os,sys
+if sys.stdout is None: sys.stdout=open(os.devnull,chr(119))
+if sys.stderr is None: sys.stderr=open(os.devnull,chr(119))
 import os, sys, json, time, shutil, threading, urllib.request, webview, serial
 import serial.tools.list_ports
 
