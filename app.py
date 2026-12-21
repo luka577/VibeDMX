@@ -1,8 +1,8 @@
-import os,sys
-if sys.stdout is None: sys.stdout=open(os.devnull,chr(119))
-if sys.stderr is None: sys.stderr=open(os.devnull,chr(119))
-import os, sys, json, time, shutil, threading, urllib.request, webview, serial
+import os, sys, io, ssl, json, time, base64, hashlib, secrets, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+ssl._create_default_https_context = ssl._create_unverified_context
 
 try:
     import usb.core, usb.backend.libusb0, libusb_package
@@ -10,10 +10,22 @@ try:
 except:
     HAS_USB = False
 
+try:
+    from PIL import Image
+    HAS_PIL = True
+except:
+    HAS_PIL = False
+
 DATA_DIR = os.path.join(os.getenv("APPDATA") or os.getcwd(), "VibeDMX")
 os.makedirs(DATA_DIR, exist_ok=True)
 PROJ = os.path.join(DATA_DIR, "vibedmx_data.json")
-FLAG = os.path.join(DATA_DIR, "setup_v2.flag")
+TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
+
+CID = "eb8ebea8c87a411d85c811c0b9588315"
+REDIR = "http://" + "127.0.0.1" + ":8888/callback"
+AUTH_URL = "https://" + "https://spotify.com" + "/authorize"
+TOKEN_URL = "https://" + "https://spotify.com" + "/api/token"
+PLAYER_URL = "https://" + "https://spotify.com" + "/v1/me/player"
 
 DEFAULT_DATA = {
     "fixtures": [
@@ -27,34 +39,26 @@ DEFAULT_DATA = {
     }
 }
 
-def run_first_time_setup():
-    if os.path.exists(FLAG): return
-    import tkinter as tk
-    from tkinter import ttk
-    root = tk.Tk()
-    root.title("VibeDMX Studio - Setup")
-    root.geometry("440x180")
-    root.configure(bg="#0f1117")
-    root.resizable(False, False)
-    tk.Label(root, text="⚡ VibeDMX First-Time Setup", fg="#38bdf8", bg="#0f1117", font=("Segoe UI", 14, "bold")).pack(pady=(18, 6))
-    tk.Label(root, text="Preparing USB-DMX drivers...", fg="#e2e8f0", bg="#0f1117", font=("Segoe UI", 10)).pack(pady=6)
-    bar = ttk.Progressbar(root, length=360, mode="determinate")
-    bar.pack(pady=10)
-    def worker():
-        try:
-            bar["value"] = 50
-            base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-            src_dll = os.path.join(base, "libusb0.dll")
-            if os.path.exists(src_dll):
-                try: shutil.copy2(src_dll, os.path.join(DATA_DIR, "libusb0.dll"))
-                except: pass
-            with open(FLAG, "w") as f: f.write("ok")
-            bar["value"] = 100
-            time.sleep(0.5)
-        finally:
-            root.after(0, root.destroy)
-    threading.Thread(target=worker, daemon=True).start()
-    root.mainloop()
+def get_cover_rgb(url):
+    if not HAS_PIL: return (0, 180, 255)
+    raw = urllib.request.urlopen(url, timeout=5).read()
+    img = Image.open(io.BytesIO(raw)).convert("RGB").resize((24, 24))
+    best, best_score = (0, 180, 255), -1
+    for r, g, b in img.getdata():
+        mx, mn = max(r, g, b), min(r, g, b)
+        score = (mx - mn) * 2 + mx * 0.2
+        if mx > 35 and score > best_score:
+            best_score, best = score, (r, g, b)
+    m = max(best)
+    return tuple(min(255, int(c * 255.0 / m)) for c in best) if m > 0 else best
+
+def post_token(data_dict):
+    body = urllib.parse.urlencode(data_dict).encode("utf-8")
+    req = urllib.request.Request(TOKEN_URL, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    res = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
+    res["expires_at"] = time.time() + res.get("expires_in", 3600) - 60
+    with open(TOK_FILE, "w") as f: json.dump(res, f)
+    return res
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for folder in [base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"]:
@@ -77,7 +81,95 @@ def get_backends():
 class Api:
     def __init__(self):
         self.dmx, self.dirty, self.out_ser, self.udmx_dev, self.out_type, self.running = [0]*512, True, None, None, "none", True
+        self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
+        self.sp_sync = bool(self.tok)
+        self.sp_track = "Spotify Ready!" if self.tok else "Click Connect Spotify"
+        self.sp_rgb = list((0, 0, 0))
+        self.last_img, self._srv = "", None
         threading.Thread(target=self._dmx_loop, daemon=True).start()
+        threading.Thread(target=self._spotify_loop, daemon=True).start()
+
+    def spotify_connect(self):
+        verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        params = urllib.parse.urlencode({
+            "client_id": CID, "response_type": "code", "redirect_uri": REDIR,
+            "code_challenge_method": "S256", "code_challenge": challenge,
+            "scope": "user-read-playback-state user-read-currently-playing"
+        })
+        url = f"{AUTH_URL}?{params}"
+        api_ref = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                if "code" in q:
+                    try:
+                        api_ref.tok = post_token({"client_id": CID, "grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": REDIR, "code_verifier": verifier})
+                        api_ref.sp_sync = True
+                        api_ref.sp_track = "Spotify Connected!"
+                        msg = b"<h1>Spotify Connected! You can close this tab and return to VibeDMX.</h1>"
+                    except Exception as e:
+                        api_ref.sp_track = f"Token err: {e}"
+                        msg = f"<h1>Error: {e}</h1>".encode()
+                else:
+                    msg = b"<h1>Login cancelled</h1>"
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(msg)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            def log_message(self, *a): pass
+
+        def serve():
+            try:
+                if self._srv:
+                    try: self._srv.server_close()
+                    except: pass
+                self._srv = HTTPServer(("127.0.0.1", 8888), Handler)
+                self._srv.serve_forever()
+            except Exception as e:
+                self.sp_track = f"Port 8888 err: {e}"
+
+        threading.Thread(target=serve, daemon=True).start()
+        try: webbrowser.open(url)
+        except: os.startfile(url)
+        self.sp_track = "Approve login in your browser..."
+        return self.sp_track
+
+    def toggle_spotify_sync(self):
+        self.sp_sync = not self.sp_sync
+        return self.sp_sync
+
+    def get_spotify_state(self):
+        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb}
+
+    def _spotify_loop(self):
+        while self.running:
+            if self.tok:
+                try:
+                    if time.time() > self.tok.get("expires_at", 0) and self.tok.get("refresh_token"):
+                        self.tok = post_token({"client_id": CID, "grant_type": "refresh_token", "refresh_token": self.tok["refresh_token"]})
+                    req = urllib.request.Request(PLAYER_URL, headers={"Authorization": f"Bearer {self.tok['access_token']}"})
+                    resp = urllib.request.urlopen(req, timeout=5)
+                    if resp.status == 204:
+                        self.sp_track = "⏸ Nothing playing on Spotify"
+                    else:
+                        cur = json.loads(resp.read().decode("utf-8"))
+                        if cur and cur.get("is_playing") and cur.get("item"):
+                            item = cur["item"]
+                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']}"
+                            imgs = item.get("album", {}).get("images", [])
+                            if imgs and imgs[0]["url"] != self.last_img:
+                                self.last_img = imgs[0]["url"]
+                                r, g, b = get_cover_rgb(self.last_img)
+                                self.sp_rgb = [r, g, b]
+                                if self.sp_sync:
+                                    self.dmx[0], self.dmx[1], self.dmx[2], self.dmx[5] = 255, (255 if r > 120 else 0), (255 if b > 120 else 0), 140
+                                    self.dmx[7], self.dmx[8], self.dmx[9], self.dmx[12] = r, g, b, 255
+                                    self.dirty = True
+                        else:
+                            self.sp_track = "⏸ Spotify Paused"
+                except Exception as e:
+                    self.sp_track = f"Spotify: {e}"
+            time.sleep(1.5)
 
     def scan_all(self):
         outs, ins = [], []
@@ -131,27 +223,16 @@ class Api:
     def update_dmx(self, vals):
         for i, v in enumerate(vals[:512]): self.dmx[i] = max(0, min(255, int(v)))
         self.dirty = True
-
     def load_data(self):
         if os.path.exists(PROJ):
             try:
                 with open(PROJ, "r") as f: d = json.load(f)
-                if d.get("fixtures"):
-                    changed = False
-                    for fx in d["fixtures"]:
-                        if fx.get("type") in ("RGB", "RGB16"):
-                            fx["type"] = "RGB6"
-                            fx["name"] = "RGB Par (6ch)"
-                            changed = True
-                    if changed: self.save_data(d)
-                    return d
+                if d.get("fixtures"): return d
             except: pass
         self.save_data(DEFAULT_DATA)
         return DEFAULT_DATA
-
     def save_data(self, data):
         with open(PROJ, "w") as f: json.dump(data, f)
-
     def _dmx_loop(self):
         last_send = 0
         while self.running:
@@ -171,7 +252,6 @@ class Api:
             time.sleep(0.015)
 
 if __name__ == "__main__":
-    run_first_time_setup()
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
     webview.start()
