@@ -34,36 +34,36 @@ input[type=color]{padding:0;width:40px;height:30px;border:none;background:none;c
 <body>
 <header>
 <h1 onclick="clickLogo()">⚡ VibeDMX</h1>
-<label>Output: <select id="outPort" onchange="connOut()"><option value="">Laden...</option></select></label>
+<label>Output: <select id="outPort" onchange="connOut()"><option value="">Loading...</option></select></label>
 <select id="proto" onchange="connOut()"><option value="opendmx">Open DMX / USB</option><option value="enttec_pro">Enttec Pro</option></select>
-<label>Input: <select id="inPort" onchange="connIn()"><option value="">Laden...</option></select></label>
+<label>Input: <select id="inPort" onchange="connIn()"><option value="">Loading...</option></select></label>
 <button onclick="getPorts()">↻ Scan USB</button>
-<span id="stat" style="font-size:12px;color:#38bdf8">Wachten...</span>
+<span id="stat" style="font-size:12px;color:#38bdf8">Waiting...</span>
 <label>Master: <input type="range" id="master" min="0" max="100" value="100" style="width:90px;min-width:90px" oninput="push()"></label>
 <button id="boBtn" class="bo" onclick="toggleBO()">BLACKOUT</button>
 </header>
 <div class="tabs">
-<button class="tab active" onclick="tab('easy',this)">🎛️ Bediening</button>
+<button class="tab active" onclick="tab('easy',this)">🎛️ Control</button>
 <button class="tab" onclick="tab('scenes',this)">🚀 Scenes</button>
 <button class="tab" onclick="tab('desk',this)">🎚️ 32 Faders</button>
-<button class="tab" onclick="tab('patch',this)">💡 Lampen Library</button>
+<button class="tab" onclick="tab('patch',this)">💡 Fixture Library</button>
 <button class="tab" onclick="tab('studio',this)">🛠️ Fixture Studio</button>
 <button id="secretTab" class="tab" style="display:none;border-color:#a855f7;color:#d8b4fe" onclick="tab('uni',this)">🔓 Universe (512)</button>
 </div>
 <main>
-<div id="easy" class="panel active"><div class="card row"><input id="scName" placeholder="Naam van scene..."><button class="blue" onclick="saveSc()">+ Opslaan als Scene</button></div><div id="easyList"></div></div>
+<div id="easy" class="panel active"><div class="card row"><input id="scName" placeholder="Scene name..."><button class="blue" onclick="saveSc()">+ Save Scene</button></div><div id="easyList"></div></div>
 <div id="scenes" class="panel"><div id="scGrid" class="grid"></div></div>
-<div id="desk" class="panel"><div class="card row" style="margin-top:0"><button class="bo" onclick="zeroDesk()">⏹ Alles Uit (32 Faders)</button></div><div id="faders" class="faders"></div></div>
-<div id="patch" class="panel"><div class="card row"><select id="libType"></select><input id="fixName" placeholder="Naam"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px"><button class="blue" onclick="addFix()">+ Toevoegen</button></div><div id="patchList"></div></div>
+<div id="desk" class="panel"><div class="card row" style="margin-top:0"><button class="bo" onclick="zeroDesk()">⏹ All Off (32 Faders)</button></div><div id="faders" class="faders"></div></div>
+<div id="patch" class="panel"><div class="card row"><select id="libType"></select><input id="fixName" placeholder="Name"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px"><button class="blue" onclick="addFix()">+ Add Fixture</button></div><div id="patchList"></div></div>
 <div id="studio" class="panel">
-<div class="card"><strong>🌐 Fixture Catalogus</strong><div class="row"><input id="catSearch" placeholder="Zoek merk of lamp..." style="flex:1" oninput="renderCatalog()"></div><div id="catList" class="cat-list"></div></div>
-<div class="card"><strong>🔧 Custom Fixture Builder</strong><div class="row"><input id="cName" placeholder="Merk + Model" style="flex:1"><label>Kanalen: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Opslaan</button></div><div id="cChannels" class="row"></div></div>
+<div class="card"><strong>🌐 Fixture Catalog</strong><div class="row"><input id="catSearch" placeholder="Search brand or fixture..." style="flex:1" oninput="renderCatalog()"></div><div id="catList" class="cat-list"></div></div>
+<div class="card"><strong>🔧 Custom Fixture Builder</strong><div class="row"><input id="cName" placeholder="Brand + Model" style="flex:1"><label>Channels: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Save</button></div><div id="cChannels" class="row"></div></div>
 <div id="customList"></div>
 </div>
 <div id="uni" class="panel"><div id="uniBanks" class="row" style="margin-bottom:12px"></div><div id="uniFaders" class="faders"></div></div>
 </main>
 <script>
-const BASE_LIB={BeamZ_JB90R:["Dimmer","Rood/Paars","Groen/Blauw","Wit/Oranje","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
+const BASE_LIB={BeamZ_JB90R:["Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"],RGB:["Red","Green","Blue"],RGB16:["Red","Red fine","Green","Green fine","Blue","Blue fine"],DimRGB:["Dimmer","Red","Green","Blue"],RGBDim:["Red","Green","Blue","Dimmer"],RGBW:["Red","Green","Blue","White"],Dimmer:["Dimmer"],MovingHead:["Pan","Tilt","Dimmer","Red","Green","Blue"]};
 const CATALOG={"BeamZ BBP94 Uplight":["Red","Green","Blue","White","Amber","UV"],"BeamZ MHL74 Wash":["Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"],"Chauvet SlimPAR 56":["Red","Green","Blue","Macro","Strobe","Mode","Dimmer"],"Chauvet Intimidator Spot 110":["Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"],"ADJ Mega Par Profile":["Red","Green","Blue","UV","Macro","Strobe","Dimmer"],"Cameo Flat Pro 7":["Dimmer","Strobe","Red","Green","Blue","White","Amber"],"Stairville LED Par 56":["Mode","Red","Green","Blue","Dimmer"],"Showtec Phantom 25 LED":["Pan","Tilt","Color","Gobo","Strobe","Dimmer"],"Generic Smoke Machine":["Fog Output"]};
 const GELS={"-- Astera Kelvin & Gels --":null,"1800 K":[255,133,25],"2700 K":[255,166,70],"3200 K":[255,178,89],"4000 K":[255,193,115],"5600 K":[255,212,152],"6500 K":[255,219,167],"LEE 004 Bastard Amber":[255,148,65],"LEE 019 Fire":[255,69,0],"LEE 026 Bright Red":[255,30,0],"LEE 049 Medium Purple":[255,53,119],"LEE 071 Tokyo Blue":[0,71,255],"LEE 106 Primary Red":[255,41,0],"LEE 115 Peacock Blue":[116,255,156],"LEE 120 Deep Blue":[0,118,255],"LEE 139 Primary Green":[96,255,0],"LEE 172 Lagoon Blue":[0,255,197],"LEE 181 Congo Blue":[127,84,255]};
 const ROLES=["Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed"];
@@ -78,14 +78,14 @@ function clickLogo(){vClicks++;clearTimeout(vTmr);if(vClicks>=3){vClicks=0;const
 
 const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();if(!data.custom_lib)data.custom_lib={};buildDesk();buildBuilder();render();}},250);
 
-async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Kies Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Kies Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));stat.textContent=r.outs.length+" poort(en)";}
+async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));stat.textContent=r.outs.length+" port(s)";}
 const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.value,proto.value));
 const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
 function tab(id,b){document.querySelectorAll('.panel,.tab').forEach(e=>e.classList.remove('active'));document.getElementById(id).classList.add('active');b.classList.add('active');}
 function sync(c){const v=dmx[c];['val_','dv_','uv_'].forEach(p=>{const e=document.getElementById(p+c);if(e)e.textContent=v;});['sl_','ds_','us_'].forEach(p=>{const e=document.getElementById(p+c);if(e&&+e.value!==v)e.value=v;});}
 function setCh(c,v,dimCh=-1){dmx[c]=+v;sync(c);if(dimCh>=0&&+v>0&&dmx[dimCh]===0){dmx[dimCh]=255;sync(dimCh);}push();}
 function zeroDesk(){for(let i=0;i<32;i++)setCh(i,0);}
-function applyColors(fi,c1,c2,c3){const f=data.fixtures[fi],chs=getLib()[f.type]||[],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Rood/Paars","Groen/Blauw","Wit/Oranje"]:["Red","Green","Blue"];[[k[0],c1],[k[1],c2],[k[2],c3],["Dimmer",(c1+c2+c3===0)?0:255]].forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});push();}
+function applyColors(fi,c1,c2,c3){const f=data.fixtures[fi],chs=getLib()[f.type]||[],s=f.start-1,k=f.type==="BeamZ_JB90R"?["Red/Purple","Green/Blue","White/Orange"]:["Red","Green","Blue"];[[k[0],c1],[k[1],c2],[k[2],c3],["Dimmer",(c1+c2+c3===0)?0:255]].forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});push();}
 function push(){if(lock||!api())return;lock=true;setTimeout(()=>{lock=false;const m=master.value/100;api().update_dmx(bo?new Array(512).fill(0):dmx.map(v=>Math.round(v*m)));},20);}
 function toggleBO(){bo=!bo;boBtn.classList.toggle('active',bo);push();}
 function addFix(){const type=libType.value,chs=getLib()[type]||["Dimmer"],name=fixName.value||type+" "+(data.fixtures.length+1),start=+fixCh.value||1;data.fixtures.push({name,type,start});fixName.value="";fixCh.value=start+chs.length;save();render();}
@@ -94,41 +94,43 @@ function loadSc(n){const s=data.scenes[n];for(let i=0;i<512;i++){dmx[i]=s[i]||0;
 
 function buildBuilder(){const cnt=Math.max(1,Math.min(16,+cCount.value||4));cChannels.replaceChildren(...Array.from({length:cnt},(_,i)=>{const sel=mk("select");sel.id="cb_"+i;ROLES.forEach(r=>sel.add(new Option("CH "+(i+1)+": "+r,r)));sel.value=ROLES[Math.min(i,ROLES.length-1)];return sel;}));}
 function saveCustomFix(){const nm=cName.value.trim();if(!nm)return;const cnt=Math.max(1,Math.min(16,+cCount.value||4));data.custom_lib[nm]=Array.from({length:cnt},(_,i)=>document.getElementById("cb_"+i).value);cName.value="";save();render();}
-function importCatalog(name){data.custom_lib[name]=[...CATALOG[name]];save();render();stat.textContent="Toegevoegd: "+name;}
+function importCatalog(name){data.custom_lib[name]=[...CATALOG[name]];save();render();stat.textContent="Added: "+name;}
 
 function renderCatalog(){
   const q=(catSearch.value||"").toLowerCase();
   catList.replaceChildren(...Object.entries(CATALOG).filter(([n,c])=>n.toLowerCase().includes(q)||c.join(" ").toLowerCase().includes(q)).map(([name,chs])=>{
-    const row=mk("div","cat-item"),added=!!data.custom_lib[name],btn=mk("button",added?"":"blue",added?"✓ In Library":"+ Importeer");
+    const row=mk("div","cat-item"),added=!!data.custom_lib[name],btn=mk("button",added?"":"blue",added?"✓ In Library":"+ Import");
     btn.onclick=()=>importCatalog(name);row.append(mk("span","",name+" ("+chs.length+" ch)"),btn);return row;
   }));
   customList.replaceChildren(...Object.entries(data.custom_lib||{}).map(([name,chs])=>{
-    const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{delete data.custom_lib[name];save();render();};
+    const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{delete data.custom_lib[name];save();render();};
     c.append(mk("strong","",name+" ("+chs.length+" ch)"),b);return c;
   }));
 }
 
-function makeCol(i,vp,sp){const col=mk("div","fcol"),sm=mk("small","",dmx[i]),sl=mk("input"),st=mk("strong","",i+1),zb=mk("button","zbtn","Uit");sm.id=vp+i;sl.id=sp+i;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[i];sl.oninput=()=>setCh(i,sl.value);zb.onclick=()=>setCh(i,0);col.append(sm,sl,st,zb);return col;}
+function makeCol(i,vp,sp){const col=mk("div","fcol"),sm=mk("small","",dmx[i]),sl=mk("input"),st=mk("strong","",i+1),zb=mk("button","zbtn","Off");sm.id=vp+i;sl.id=sp+i;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[i];sl.oninput=()=>setCh(i,sl.value);zb.onclick=()=>setCh(i,0);col.append(sm,sl,st,zb);return col;}
 function buildDesk(){faders.replaceChildren(...Array.from({length:32},(_,i)=>makeCol(i,"dv_","ds_")));}
 function buildUni(){uniBanks.replaceChildren(...Array.from({length:8},(_,b)=>{const btn=mk("button",b===uniBank?"blue":"",(b*64+1)+"-"+((b+1)*64));btn.onclick=()=>{uniBank=b;buildUni();};return btn;}));uniFaders.replaceChildren(...Array.from({length:64},(_,k)=>makeCol(uniBank*64+k,"uv_","us_")));}
 
 function renderEasy(){
   const lib=getLib();
-  if(!data.fixtures.length){easyList.replaceChildren(mk("p","","Ga naar 'Lampen Library' om lampen toe te voegen."));return;}
+  if(!data.fixtures.length){easyList.replaceChildren(mk("p","","Go to 'Fixture Library' to add fixtures."));return;}
   easyList.replaceChildren(...data.fixtures.map((f,fi)=>{
     const card=mk("div","card"),chs=lib[f.type]||["Dimmer"],s=f.start-1,di=chs.indexOf("Dimmer"),dimCh=di>=0?s+di:-1;
     card.append(mk("strong","",f.name+" ("+f.type+" - CH "+f.start+"-"+(s+chs.length)+")"));
     if(f.type==="BeamZ_JB90R"||chs.includes("Red")){
-      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Uit","#000",[0,0,0]],["Rood/Paars","#dc2626",[255,0,0]],["Groen/Blauw","#0284c7",[0,255,0]],["Wit/Oranje","#d97706",[0,0,255]],["Alles","#fff",[255,255,255]]]:[["Uit","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["2700K","#ffb14a",[255,166,70]],["5600K","#ffe4be",[255,212,152]]];
+      const r1=mk("div","row"),preset=f.type==="BeamZ_JB90R"?[["Off","#000",[0,0,0]],["Red/Purple","#dc2626",[255,0,0]],["Green/Blue","#0284c7",[0,255,0]],["White/Orange","#d97706",[0,0,255]],["All On","#fff",[255,255,255]]]:[["Off","#000",[0,0,0]],["Red","#dc2626",[255,0,0]],["Green","#16a34a",[0,255,0]],["Blue","#2563eb",[0,0,255]],["2700K","#ffb14a",[255,166,70]],["5600K","#ffe4be",[255,212,152]]];
       if(f.type!=="BeamZ_JB90R"){const pk=mk("input");pk.type="color";pk.value="#38bdf8";pk.oninput=()=>applyColors(fi,parseInt(pk.value.substr(1,2),16),parseInt(pk.value.substr(3,2),16),parseInt(pk.value.substr(5,2),16));r1.append(pk);const gs=mk("select");Object.keys(GELS).forEach(g=>gs.add(new Option(g,g)));gs.onchange=()=>{if(GELS[gs.value])applyColors(fi,...GELS[gs.value]);};r1.append(gs);}
       preset.forEach(([lbl,bg,rgb])=>{const b=mk("button","",lbl);b.style.background=bg;if(bg!=="#000"&&bg!=="#dc2626"&&bg!=="#2563eb"&&bg!=="#0284c7")b.style.color="#000";b.onclick=()=>applyColors(fi,...rgb);r1.append(b);});card.append(r1);
     }
-    if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Snel",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
-    chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Rood/Paars","Groen/Blauw","Wit/Oranje"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="85px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
+    if(f.type==="BeamZ_JB90R"){const r2=mk("div","row");r2.append(mk("small","","Motor:"));[["Stop",0],["Random",60],["Fast",200]].forEach(([lbl,v])=>{const b=mk("button","",lbl);b.onclick=()=>setCh(s+5,v);r2.append(b);});card.append(r2);}
+    chs.forEach((c,o)=>{const ch=s+o,autoD=["Red","Green","Blue","White","Amber","UV","Red/Purple","Green/Blue","White/Orange"].includes(c)?dimCh:-1,rw=mk("div","row"),sp=mk("span","",c),sl=mk("input"),vl=mk("span","",dmx[ch]);sp.style.width="90px";sl.id="sl_"+ch;sl.type="range";sl.min=0;sl.max=255;sl.value=dmx[ch];vl.id="val_"+ch;vl.style.width="32px";vl.style.color="#38bdf8";sl.oninput=()=>setCh(ch,sl.value,autoD);rw.append(sp,sl,vl);card.append(rw);});
     return card;
   }));
 }
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
-function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Verwijder");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
+function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
 </script>
+</body>
+</html>
