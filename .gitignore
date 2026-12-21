@@ -1,0 +1,6 @@
+spotify_keys.json
+.cache
+build/
+dist/
+__pycache__/
+*.spec
