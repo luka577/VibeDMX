@@ -479,7 +479,7 @@ class Api:
                 exe_path = sys.executable
                 folder = os.path.dirname(exe_path)
                 new_exe = os.path.join(folder, "VibeDMX_update.exe")
-                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe"
+                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe/luka577/VibeDMX/raw/main/VibeDMX.exe"
                 urllib.request.urlretrieve(dl_url, new_exe)
                 bat_path = os.path.join(folder, "do_update.bat")
                 bat_code = (
