@@ -126,3 +126,6 @@ return card;
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(entry=>new Option(entry.at(0)+" ("+entry.at(1).length+" ch)",entry.at(0))));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
+</script>
+</body>
+</html>
