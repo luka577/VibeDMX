@@ -37,7 +37,7 @@ BASE_LIB = {
     "RGBDim": ("Red", "Green", "Blue", "Dimmer"),
     "RGBW": ("Red", "Green", "Blue", "White"),
     "RGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Program"),
-    "DimRGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Mode"),
+    "DimRGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Program"),
     "Dimmer": ("Dimmer",),
     "MovingHead": ("Pan", "Tilt", "Dimmer", "Red", "Green", "Blue")
 }
@@ -204,7 +204,7 @@ class Api:
                         cur = json.loads(resp.read().decode("utf-8"))
                         if cur and cur.get("is_playing") and cur.get("item"):
                             self.sp_active = True; item = cur["item"]
-                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']}"
+                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']} ({len(self.data.get('fixtures',[]))} lamps)"
                             imgs = item.get("album", {}).get("images", list())
                             if imgs and (imgs[0]["url"] != self.last_img or self.sp_rgb == list((0, 0, 0))):
                                 self.last_img = imgs[0]["url"]
