@@ -45,6 +45,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <label>Master: <input type="range" id="master" min="0" max="100" value="100" style="width:90px;min-width:90px" oninput="pushMaster()"></label>
 <button id="boBtn" class="bo" onclick="toggleBO()">BLACKOUT</button>
 </header>
+<div id="updBar" class="card row" style="display:none;border-color:#38bdf8;background:#0c2438;margin:10px 16px 0"><strong id="updTxt" style="color:#38bdf8;margin-right:auto"></strong><button id="updYes" class="green" onclick="runUpdate()">⬇️ Nu updaten</button><button onclick="updBar.style.display='none'">✕ Niet nu</button></div>
 <div class="tabs">
 <button class="tab active" onclick="tab('easy',this)">🎛️ Control</button>
 <button class="tab" onclick="tab('groups',this)">👥 Groepen</button>
@@ -93,7 +94,7 @@ const mk=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt
 const toHex=(r,g,b)=>"#"+new Array(r,g,b).map(x=>Math.max(0,Math.min(255,x)).toString(16).padStart(2,"0")).join("");
 
 function clickLogo(){vClicks++;clearTimeout(vTmr);if(vClicks>=3){vClicks=0;const b=secretTab;b.style.display=b.style.display==="none"?"inline-block":"none";if(b.style.display!=="none"){buildUni();tab("uni",b);}}else vTmr=setTimeout(()=>vClicks=0,1000);}
-const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();let cl=data.custom_lib;if(!cl)data.custom_lib={};if(!data.groups)data.groups=new Array();buildDesk();buildBuilder();render();}},250);
+const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();let cl=data.custom_lib;if(!cl)data.custom_lib={};if(!data.groups)data.groups=new Array();buildDesk();buildBuilder();render();checkForUpdates();}},250);
 async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));if(r.active)outPort.value=r.active;stat.textContent=r.status||(r.outs.length+" port(s)");}
 const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.value,proto.value));
 const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
@@ -136,6 +137,23 @@ function renderEasy(){if(!data.fixtures.length){easyList.replaceChildren(mk('p',
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(entry=>new Option(entry.at(0)+" ("+entry.at(1).length+" ch)",entry.at(0))));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>delFix(i);c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderGroups();renderEasy();renderSc();renderPatch();renderCatalog();}
+
+async function checkForUpdates(){
+  if(!api()||!api().check_update)return;
+  const r=await api().check_update();
+  if(r&&r.update){
+    updTxt.textContent="🚀 Nieuwe update beschikbaar op GitHub: "+r.latest+" (jij hebt "+r.current+")";
+    updBar.style.display="flex";
+  }
+}
+async function runUpdate(){
+  if(!api()||!api().perform_update)return;
+  updYes.disabled=true;
+  updYes.textContent="⏳ Bezig met updaten...";
+  const res=await api().perform_update();
+  updTxt.textContent=res;
+}
+
 </script>
 </body>
 </html>

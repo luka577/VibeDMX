@@ -1,3 +1,4 @@
+APP_VERSION = "v3.0.0"
 import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -455,6 +456,50 @@ class Api:
                             self.usb_status = "USB interrupted - auto-reconnecting..."
                             fails = 0
             time.sleep(0.05)
+
+
+    def check_update(self):
+        import urllib.request, re
+        try:
+            url = "https://githubusercontent.com" + str(int(time.time()))
+            req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+            txt = urllib.request.urlopen(req, timeout=3).read().decode("utf-8", errors="ignore")
+            m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', txt)
+            remote_v = m.group(1).strip() if m else ""
+            if remote_v and remote_v != APP_VERSION:
+                return {"update": True, "current": APP_VERSION, "latest": remote_v}
+        except:
+            pass
+        return {"update": False, "current": APP_VERSION, "latest": APP_VERSION}
+
+    def perform_update(self):
+        import urllib.request, subprocess
+        try:
+            if getattr(sys, "frozen", False):
+                exe_path = sys.executable
+                folder = os.path.dirname(exe_path)
+                new_exe = os.path.join(folder, "VibeDMX_update.exe")
+                dl_url = "https://github.com"
+                urllib.request.urlretrieve(dl_url, new_exe)
+                bat_path = os.path.join(folder, "do_update.bat")
+                bat_code = (
+                    "@echo off\n"
+                    "timeout /t 2 /nobreak >nul\n"
+                    f'move /y "{new_exe}" "{exe_path}" >nul\n'
+                    f'start "" "{exe_path}"\n'
+                    'del "%~f0"\n'
+                )
+                with open(bat_path, "w") as bf:
+                    bf.write(bat_code)
+                subprocess.Popen(["cmd", "/c", bat_path], creationflags=0x08000000)
+                threading.Timer(0.4, lambda: os._exit(0)).start()
+                return "Updating..."
+            else:
+                subprocess.run(["git", "pull", "origin", "main"], check=True)
+                threading.Timer(0.4, lambda: os.execv(sys.executable, [sys.executable] + sys.argv)).start()
+                return "Updated via Git! Restarting..."
+        except Exception as e:
+            return f"Update mislukt: {e}"
 
 if __name__ == "__main__":
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
