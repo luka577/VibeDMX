@@ -1,4 +1,4 @@
-APP_VERSION = "v3.0.0"
+APP_VERSION = "v3.0.1"
 import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -501,7 +501,14 @@ class Api:
         except Exception as e:
             return f"Update mislukt: {e}"
 
+def _close_splash():
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except:
+        pass
+
 if __name__ == "__main__":
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
-    webview.start()
+    webview.start(_close_splash)
