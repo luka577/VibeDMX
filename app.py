@@ -1,4 +1,4 @@
-APP_VERSION = "v3.0.1"
+APP_VERSION = "v3.1.0"
 import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
