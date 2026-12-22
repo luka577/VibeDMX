@@ -228,6 +228,7 @@ class Api:
                     if role in chs: self._set_ch(s + chs.index(role), val)
 
     def _spotify_and_media_loop(self):
+        from operator import itemgetter
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         while self.running:
@@ -247,13 +248,17 @@ class Api:
                             got_sp = True
                             artist = next(iter(item.get("artists", ())), {}).get("name", "")
                             song = f"{artist} - {item.get('name', '')}".strip(" -")
-                            self.track_title = ("🎵 " if cur.get("is_playing") else "⏸ ") + song
+                            hint = "" if self.beat_sync else " (Klik Music Beat Sync: ON!)"
+                            self.track_title = ("🎵 " if cur.get("is_playing") else "⏸ ") + song + hint
                             img_url = next(iter(item.get("album", {}).get("images", ())), {}).get("url", "")
                             if song != self._last_song and img_url:
                                 self._last_song = song
                                 raw = urllib.request.urlopen(img_url, timeout=5).read()
                                 self.palette = extract_palette(raw)
-                                self.cur_rgb = list(next(iter(self.palette), (0, 200, 255)))
+                                self.cur_rgb = list(itemgetter(0)(self.palette))
+                                if self.beat_sync:
+                                    r, g, b = self.cur_rgb
+                                    self._apply_beat_frame(r, g, b, 255, True)
                 except: pass
             if not got_sp and HAS_MEDIA:
                 try:
@@ -266,7 +271,8 @@ class Api:
                         playing = (pb.playback_status == 4) if pb else True
                         song = f"{info.artist} - {info.title}".strip(" -")
                         if not song: return
-                        self.track_title = ("🎵 " if playing else "⏸ ") + song
+                        hint = "" if self.beat_sync else " (Klik Music Beat Sync: ON!)"
+                        self.track_title = ("🎵 " if playing else "⏸ ") + song + hint
                         if song != self._last_song and info.thumbnail:
                             self._last_song = song
                             stream = await info.thumbnail.open_read_async()
@@ -275,37 +281,77 @@ class Api:
                             buf = bytearray(stream.size)
                             reader.read_bytes(buf)
                             self.palette = extract_palette(bytes(buf))
-                            self.cur_rgb = list(next(iter(self.palette), (0, 200, 255)))
+                            self.cur_rgb = list(itemgetter(0)(self.palette))
+                            if self.beat_sync:
+                                r, g, b = self.cur_rgb
+                                self._apply_beat_frame(r, g, b, 255, True)
                     loop.run_until_complete(poll())
                 except: pass
             time.sleep(1.5)
 
     def _beat_loop(self):
-        avg, hit = 0.01, 0.0
+        import math
+        from operator import itemgetter
+        if HAS_AUDIO:
+            orig_fs = np.fromstring
+            def safe_fs(s, dtype=float, count=-1, sep=""):
+                if sep == "": return np.frombuffer(s, dtype=dtype, count=count)
+                return orig_fs(s, dtype=dtype, count=count, sep=sep)
+            np.fromstring = safe_fs
+        avg, hit = 0.002, 0.0
         while self.running:
-            if not self.beat_sync or not HAS_AUDIO:
+            if not self.beat_sync:
                 self.beat_level = 0.0; time.sleep(0.1); continue
-            try:
-                spk = sc.default_speaker()
-                mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
-                with mic.recorder(samplerate=44100, channels=1, blocksize=1024) as rec:
-                    while self.running and self.beat_sync:
-                        data = rec.record(numframes=1024).flatten()
-                        fft = np.abs(np.fft.rfft(data))
-                        bass = float(np.mean(fft.take(range(1, 12))))
-                        avg = avg * 0.90 + bass * 0.10
-                        ratio = bass / max(avg, 1e-5)
-                        now = time.time()
-                        is_hit = ratio > 1.45 and (now - hit) > 0.22 and bass > 0.05
-                        if is_hit:
-                            hit = now
-                            self._col_idx = (self._col_idx + 1) % len(self.palette)
-                            self.cur_rgb = list(self.palette.__getitem__(self._col_idx))
-                        dim = min(255, max(45, int(min(1.0, ratio * 0.65) * 255))) if bass > 0.01 else 30
-                        self.beat_level = dim / 255.0
-                        r, g, b = self.cur_rgb
-                        self._apply_beat_frame(r, g, b, dim, is_hit)
-            except: time.sleep(0.5)
+            used_audio = False
+            if HAS_AUDIO:
+                try:
+                    spk = sc.default_speaker()
+                    mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
+                    with mic.recorder(samplerate=44100, channels=1, blocksize=1024) as rec:
+                        while self.running and self.beat_sync:
+                            data = rec.record(numframes=1024).flatten()
+                            rms = float(np.sqrt(np.mean(np.square(data))))
+                            now = time.time()
+                            if rms > 0.0004:
+                                used_audio = True
+                                fft = np.abs(np.fft.rfft(data))
+                                bass = float(np.mean(fft.take(range(1, 14))))
+                                avg = avg * 0.88 + bass * 0.12
+                                ratio = bass / max(avg, 1e-6)
+                                is_hit = ratio > 1.32 and (now - hit) > 0.20 and bass > 0.0012
+                                if is_hit:
+                                    hit = now
+                                    self._col_idx = (self._col_idx + 1) % len(self.palette)
+                                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
+                                dim = min(255, max(55, int(min(1.0, (ratio - 0.45) * 0.9) * 255)))
+                                self.beat_level = dim / 255.0
+                                r, g, b = self.cur_rgb
+                                self._apply_beat_frame(r, g, b, dim, is_hit)
+                            else:
+                                is_hit = (now - hit) > 0.48
+                                if is_hit:
+                                    hit = now
+                                    self._col_idx = (self._col_idx + 1) % len(self.palette)
+                                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
+                                pulse = 0.5 + 0.5 * math.sin(now * 6.5)
+                                dim = int(85 + pulse * 170)
+                                self.beat_level = dim / 255.0
+                                r, g, b = self.cur_rgb
+                                self._apply_beat_frame(r, g, b, dim, is_hit)
+                except: pass
+            if not used_audio and self.beat_sync:
+                now = time.time()
+                is_hit = (now - hit) > 0.48
+                if is_hit:
+                    hit = now
+                    self._col_idx = (self._col_idx + 1) % len(self.palette)
+                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
+                pulse = 0.5 + 0.5 * math.sin(now * 6.5)
+                dim = int(85 + pulse * 170)
+                self.beat_level = dim / 255.0
+                r, g, b = self.cur_rgb
+                self._apply_beat_frame(r, g, b, dim, is_hit)
+                time.sleep(0.05)
 
     def scan_all(self):
         outs, ins = list(), list()
