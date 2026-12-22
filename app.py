@@ -36,7 +36,7 @@ BASE_LIB = {
     "DimRGB": ("Dimmer", "Red", "Green", "Blue"),
     "RGBDim": ("Red", "Green", "Blue", "Dimmer"),
     "RGBW": ("Red", "Green", "Blue", "White"),
-    "RGB6": ("Red", "Green", "Blue", "White", "Strobe", "Dimmer"),
+    "RGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Program"),
     "DimRGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Mode"),
     "Dimmer": ("Dimmer",),
     "MovingHead": ("Pan", "Tilt", "Dimmer", "Red", "Green", "Blue")
@@ -145,7 +145,7 @@ class Api:
                 self.dmx[s+1], self.dmx[s+2], self.dmx[s+3] = r, g, b
                 if self.dmx[s+5] == 0: self.dmx[s+5] = 120
             else:
-                for role, val in (("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Dimmer", 255)):
+                for role, val in (("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0), ("Mode", 0), ("Dimmer", 255)):
                     if role in chs and (s + chs.index(role)) < 512:
                         self.dmx[s + chs.index(role)] = val
 
@@ -188,7 +188,7 @@ class Api:
         return self.sp_sync
 
     def get_spotify_state(self):
-        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb, "active": self.sp_active, "dmx": self.dmx[:32]}
+        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb, "active": self.sp_active, "dmx": self.dmx[:512]}
 
     def _spotify_loop(self):
         while self.running:
