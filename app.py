@@ -461,7 +461,7 @@ class Api:
     def check_update(self):
         import urllib.request, re
         try:
-            url = "https://githubusercontent.com" + str(int(time.time()))
+            url = "https://raw.githubusercontent.com/luka577/VibeDMX/main/app.py?t=" + str(int(time.time()))
             req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
             txt = urllib.request.urlopen(req, timeout=3).read().decode("utf-8", errors="ignore")
             m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', txt)
@@ -479,7 +479,7 @@ class Api:
                 exe_path = sys.executable
                 folder = os.path.dirname(exe_path)
                 new_exe = os.path.join(folder, "VibeDMX_update.exe")
-                dl_url = "https://github.com"
+                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe"
                 urllib.request.urlretrieve(dl_url, new_exe)
                 bat_path = os.path.join(folder, "do_update.bat")
                 bat_code = (
