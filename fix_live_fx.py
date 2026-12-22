@@ -2,19 +2,18 @@ import os
 
 lt, gt, sl, nl = chr(60), chr(62), chr(47), chr(10)
 
-# Update versie naar v3.1.2
-a = open("app.py", encoding="utf-8").read()
-a = a.replace('APP_VERSION = "v3.1.1"', 'APP_VERSION = "v3.1.2"').replace('APP_VERSION = "v3.1.0"', 'APP_VERSION = "v3.1.2"')
-open("app.py", "w", encoding="utf-8").write(a)
-
-if os.path.exists("build.py"):
-    b = open("build.py", encoding="utf-8").read()
-    b = b.replace("3, 1, 1, 0", "3, 1, 2, 0").replace("3.1.1", "3.1.2").replace("3, 1, 0, 0", "3, 1, 2, 0").replace("3.1.0", "3.1.2")
-    open("build.py", "w", encoding="utf-8").write(b)
+# Verhoog versie naar v3.1.2 zodat de auto-updater hem oppakt
+for fname, old_v, new_v in (("app.py", "v3.1.1", "v3.1.2"), ("app.py", "v3.1.0", "v3.1.2"), ("build.py", "3, 1, 1, 0", "3, 1, 2, 0"), ("build.py", "3.1.1", "3.1.2"), ("build.py", "3, 1, 0, 0", "3, 1, 2, 0"), ("build.py", "3.1.0", "3.1.2")):
+    if os.path.exists(fname):
+        txt = open(fname, encoding="utf-8").read().replace(old_v, new_v)
+        open(fname, "w", encoding="utf-8").write(txt)
 
 u = open("ui.html", encoding="utf-8").read()
 
-# Vervang het hele #fx panel door een schone versie met Color FX, Move FX én Beam FX
+end_style = f"{lt}{sl}style{gt}"
+if ".bfx-btn" not in u and end_style in u:
+    u = u.replace(end_style, ".bfx-btn.active{background:#16a34a;border-color:#4ade80;color:#fff;box-shadow:0 0 12px #16a34a88}" + nl + end_style, 1)
+
 fx_start = f'{lt}div id="fx" class="panel"{gt}'
 scenes_start = f'{lt}div id="scenes" class="panel"{gt}'
 assert fx_start in u and scenes_start in u, "FX panel niet gevonden"
@@ -53,9 +52,8 @@ clean_fx_panel = nl.join((
 p1, _, rest1 = u.partition(fx_start)
 _, _, p2 = rest1.partition(scenes_start)
 u = p1 + clean_fx_panel + nl + scenes_start + p2
-js_start = "let fxState="
-upd_start = "async function checkForUpdates(){"
-assert js_start in u and upd_start in u, "FX JS blok niet gevonden"
+end_script = f"{lt}{sl}script{gt}"
+assert "let fxState=" in u and end_script in u, "FX JS of script-einde niet gevonden"
 
 clean_fx_js = nl.join((
     'let fxState={target:"all",cType:"off",cSpeed:40,cSpread:60,c1:"#ff0055",c2:"#00ccff",mType:"off",mSpeed:35,mSize:65,mFan:50,bType:"off",bSpeed:45,bSpread:60,t:0};',
@@ -73,9 +71,8 @@ clean_fx_js = nl.join((
     'setInterval(()=>{cfxSpdV.textContent=fxState.cSpeed;cfxSprV.textContent=fxState.cSpread;mfxSpdV.textContent=fxState.mSpeed;mfxSizeV.textContent=fxState.mSize;mfxFanV.textContent=fxState.mFan;bfxSpdV.textContent=fxState.bSpeed;bfxSprV.textContent=fxState.bSpread;if(fxState.cType==="off"&&fxState.mType==="off"&&fxState.bType==="off")return;fxState.t+=0.05;const targets=getFxFixtures(),lib=getLib(),cA=hexRgb(fxState.c1),cB=hexRgb(fxState.c2);targets.forEach((fi,idx)=>{const f=data.fixtures.at(fi);if(!f)return;const chs=Reflect.get(lib,f.type)||new Array(),s=f.start-1,fx=typeof f.x==="number"?f.x:0.5,fy=typeof f.y==="number"?f.y:0.5;if(fxState.cType!=="off"){const ph=fxState.t*(fxState.cSpeed*0.09)-(fx*(fxState.cSpread*0.08));let r=0,g=0,b=0;if(fxState.cType==="rainbow"){const rgb=hslRgb(((ph*60)%360+360)%360,1,0.5);r=rgb.at(0);g=rgb.at(1);b=rgb.at(2);}else if(fxState.cType==="chase"){const wave=Math.max(0,Math.sin(ph*2.2));r=Math.round(cA.at(0)*wave);g=Math.round(cA.at(1)*wave);b=Math.round(cA.at(2)*wave);}else if(fxState.cType==="center"){const dist=Math.hypot(fx-0.5,fy-0.5)*2,wave=0.5+0.5*Math.sin(fxState.t*(fxState.cSpeed*0.1)-dist*(fxState.cSpread*0.09));r=Math.round(cA.at(0)*wave+cB.at(0)*(1-wave));g=Math.round(cA.at(1)*wave+cB.at(1)*(1-wave));b=Math.round(cA.at(2)*wave+cB.at(2)*(1-wave));}else if(fxState.cType==="swap"){const pick=Math.sin(ph*1.8)>=0?cA:cB;r=pick.at(0);g=pick.at(1);b=pick.at(2);}else if(fxState.cType==="sparkle"){const on=Math.random()<(fxState.cSpeed/160);r=on?cA.at(0):0;g=on?cA.at(1):0;b=on?cA.at(2):0;}setFixtureColor(fi,r,g,b,false);}if(fxState.mType!=="off"){const mph=fxState.t*(fxState.mSpeed*0.08)-(fx*(fxState.mFan*0.06)),amp=(fxState.mSize/100)*127;let pan=128,tilt=128;if(fxState.mType==="circle"){pan=128+Math.cos(mph)*amp;tilt=128+Math.sin(mph)*amp;}else if(fxState.mType==="fig8"){pan=128+Math.sin(mph)*amp;tilt=128+Math.sin(mph*2)*amp*0.6;}else if(fxState.mType==="pan"){pan=128+Math.sin(mph)*amp;}else if(fxState.mType==="tilt"){tilt=128+Math.sin(mph)*amp;}else if(fxState.mType==="random"){pan=128+Math.sin(mph*1.7+idx)*amp;tilt=128+Math.cos(mph*1.3+idx)*amp;}if(chs.includes("Pan")){const pi=s+chs.indexOf("Pan");dmx.splice(pi,1,Math.round(pan));sync(pi);}if(chs.includes("Tilt")){const ti=s+chs.indexOf("Tilt");dmx.splice(ti,1,Math.round(tilt));sync(ti);}if(chs.includes("Motor")){const mi=s+chs.indexOf("Motor");dmx.splice(mi,1,Math.min(255,Math.round(40+fxState.mSpeed*2.1)));sync(mi);}}if(fxState.bType!=="off"){const bph=fxState.t*(fxState.bSpeed*0.11)-(fx*(fxState.bSpread*0.08));let lvl=255;if(fxState.bType==="pulse"){lvl=Math.round((0.5+0.5*Math.sin(bph*2.0))*255);}else if(fxState.bType==="chase"){lvl=Math.sin(bph*2.2)>0.45?255:0;}else if(fxState.bType==="center"){const d=Math.hypot(fx-0.5,fy-0.5)*2;lvl=Math.round((0.5+0.5*Math.sin(fxState.t*(fxState.bSpeed*0.12)-d*(fxState.bSpread*0.1)))*255);}else if(fxState.bType==="alt"){const flip=Math.sin(fxState.t*(fxState.bSpeed*0.14))>=0;lvl=((idx%2===0)===flip)?255:0;}else if(fxState.bType==="twinkle"){lvl=Math.random()<(fxState.bSpeed/150)?255:35;}else if(fxState.bType==="strobe"){lvl=Math.sin(fxState.t*(18+fxState.bSpeed*0.6))>=0?255:0;}if(chs.includes("Dimmer")){const di=s+chs.indexOf("Dimmer");dmx.splice(di,1,lvl);sync(di);}else{const scale=lvl/255;new Array("Red","Green","Blue","White").forEach(col=>{const ci=chs.indexOf(col);if(ci>=0){dmx.splice(s+ci,1,Math.round(dmx.at(s+ci)*scale));sync(s+ci);}});}}});updateSwatches();push();},55);'
 ))
 
-j1, _, rest2 = u.partition(js_start)
-_, _, j2 = rest2.partition(upd_start)
-u = j1 + clean_fx_js + nl + upd_start + j2
+j1, _, j2 = u.partition("let fxState=")
+u = j1 + clean_fx_js + nl + end_script + nl + f"{lt}{sl}body{gt}" + nl + f"{lt}{sl}html{gt}" + nl
 
 open("ui.html", "w", encoding="utf-8").write(u)
 print("ALL_3_FX_ENGINES_FIXED_OK")
