@@ -52,7 +52,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 </div>
 <main>
 <div id="easy" class="panel active">
-<div class="card row" style="border-color:#1db95455"><button id="spSyncBtn" class="blue" onclick="spTog()">🎵 Music Beat Sync: OFF</button><span id="spCol" style="width:22px;height:22px;border-radius:6px;background:#000;border:1px solid #334155;transition:transform 0.08s"></span><span id="spTxt" style="color:#1db954;font-weight:600">Play Spotify or any music...</span></div>
+<div class="card row" style="border-color:#1db95455"><button style="background:#1db954;border-color:#1db954;color:#000" onclick="spConn()">🎧 Connect Spotify</button><button id="spSyncBtn" class="blue" onclick="spTog()">🎵 Music Beat Sync: OFF</button><span id="spCol" style="width:22px;height:22px;border-radius:6px;background:#000;border:1px solid #334155;transition:transform 0.08s"></span><span id="spTxt" style="color:#1db954;font-weight:600">Play Spotify or any music...</span></div>
 <div class="card row"><input id="scName" placeholder="Scene name..."><button class="blue" onclick="saveSc()">+ Save Scene</button></div>
 <div id="easyList"></div>
 </div>
@@ -86,7 +86,7 @@ const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.v
 const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
 function tab(id,b){document.querySelectorAll('.panel,.tab').forEach(e=>e.classList.remove('active'));document.getElementById(id).classList.add('active');b.classList.add('active');}
 
-async function spTog(){if(!api())return;const s=await api().toggle_beat_sync();spSyncBtn.textContent="🎵 Music Beat Sync: "+(s?"ON":"OFF");spSyncBtn.className=s?"green":"blue";}
+async function spConn(){if(api())spTxt.textContent=await api().spotify_connect();} async function spTog(){if(!api())return;const s=await api().toggle_beat_sync();spSyncBtn.textContent="🎵 Music Beat Sync: "+(s?"ON":"OFF");spSyncBtn.className=s?"green":"blue";}
 setInterval(async()=>{if(!api()||!booted)return;const s=await api().get_sync_state();if(s.usb)stat.textContent=s.usb;if(s.active_id&&outPort.value!==s.active_id)outPort.value=s.active_id;spTxt.textContent=(s.sync?"● BEAT LIVE | ":"")+s.track;spSyncBtn.textContent="🎵 Music Beat Sync: "+(s.sync?"ON":"OFF");spSyncBtn.className=s.sync?"green":"blue";const hex=toHex(...s.rgb);spCol.style.background=hex;spCol.style.transform=s.sync?"scale("+(0.85+s.beat*0.45)+")":"scale(1)";if(s.sync&&s.dmx){for(let i=0;i<s.dmx.length;i++){if(dmx.at(i)!==s.dmx.at(i)){dmx.splice(i,1,s.dmx.at(i));sync(i);}}updateSwatches();}},150);
 
 function updateSwatches(){const lib=getLib();data.fixtures.forEach((f,fi)=>{const chs=lib[f.type]||new Array(),s=f.start-1,k=f.type==="BeamZ_JB90R"?new Array("Red/Purple","Green/Blue","White/Orange"):new Array("Red","Green","Blue");const r=chs.includes(k.at(0))?dmx.at(s+chs.indexOf(k.at(0))):0,g=chs.includes(k.at(1))?dmx.at(s+chs.indexOf(k.at(1))):0,b=chs.includes(k.at(2))?dmx.at(s+chs.indexOf(k.at(2))):0;const hex=toHex(r,g,b),sw=document.getElementById("sw_"+fi),pk=document.getElementById("pk_"+fi);if(sw)sw.style.background=hex;if(pk)pk.value=hex;});}

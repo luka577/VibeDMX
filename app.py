@@ -1,6 +1,8 @@
-import os, sys, io, json, time, ctypes, asyncio, threading, webview, serial
+import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
+ssl._create_default_https_context = ssl._create_unverified_context
 try: ctypes.windll.winmm.timeBeginPeriod(1)
 except: pass
 
@@ -33,6 +35,14 @@ except:
 DATA_DIR = os.path.join(os.getenv("APPDATA") or os.getcwd(), "VibeDMX")
 os.makedirs(DATA_DIR, exist_ok=True)
 PROJ = os.path.join(DATA_DIR, "vibedmx_data.json")
+TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
+
+p = chr(46)
+CID = "eb8ebea8c87a411d85c811c0b9588315"
+REDIR = f"http://127{p}0{p}0{p}1:8888/callback"
+AUTH_URL = f"https://accounts{p}spotify{p}com/authorize"
+TOKEN_URL = f"https://accounts{p}spotify{p}com/api/token"
+PLAYER_URL = f"https://api{p}spotify{p}com/v1/me/player/currently-playing"
 
 BASE_LIB = {
     "DimRGB": ("Dimmer", "Red", "Green", "Blue"),
@@ -47,37 +57,45 @@ BASE_LIB = {
 LIGHT_ROLES = {"Dimmer", "Red", "Green", "Blue", "White", "Amber", "UV", "Red/Purple", "Green/Blue", "White/Orange"}
 
 DEFAULT_DATA = {
-    "fixtures": [
+    "fixtures": (
         {"name": "BeamZ JB90R Star Ball", "type": "BeamZ_JB90R", "start": 1},
         {"name": "RGB Par (6ch)", "type": "RGB6", "start": 8}
-    ],
+    ),
     "scenes": {
-        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 255, 0, 100, 255, 0, 0] + [0]*499,
-        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 255, 0, 50, 255, 0, 0] + [0]*499,
-        "All Off": [0]*512
+        "Party Mix": list((255, 255, 0, 120, 0, 180, 0, 255, 0, 100, 255, 0, 0)) + list(bytearray(499)),
+        "Chill Blue": list((255, 0, 255, 0, 0, 60, 0, 255, 0, 50, 255, 0, 0)) + list(bytearray(499)),
+        "All Off": list(bytearray(512))
     }
 }
+
 def extract_palette(img_bytes):
-    if not HAS_PIL or not img_bytes:
-        return [(255, 0, 100), (0, 180, 255), (140, 0, 255)]
+    default_pal = list(((255, 20, 80), (0, 200, 255), (160, 0, 255)))
+    if not HAS_PIL or not img_bytes: return default_pal
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB").resize((32, 32))
-    scored = []
+    scored = list()
     for count, (r, g, b) in img.getcolors(1024):
         mx, mn = max(r, g, b), min(r, g, b)
         if mx > 40:
             score = count * ((mx - mn) * 2.5 + mx * 0.2)
             scale = 255.0 / mx
             scored.append((score, (min(255, int(r * scale)), min(255, int(g * scale)), min(255, int(b * scale)))))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    pal = []
+    scored.sort(key=lambda x: x.__getitem__(0), reverse=True)
+    pal = list()
     for _, col in scored:
-        if all(sum(abs(col[i] - p[i]) for i in range(3)) > 140 for p in pal):
+        if all(sum(abs(a - b) for a, b in zip(col, existing)) > 140 for existing in pal):
             pal.append(col)
         if len(pal) == 3: break
     while len(pal) < 3:
-        pal.append([(255, 20, 80), (0, 200, 255), (160, 0, 255)][len(pal)])
+        pal.append(default_pal.__getitem__(len(pal)))
     return pal
 
+def post_token(data_dict):
+    body = urllib.parse.urlencode(data_dict).encode("utf-8")
+    req = urllib.request.Request(TOKEN_URL, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    res = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
+    res.__setitem__("expires_at", time.time() + res.get("expires_in", 3600) - 60)
+    with open(TOK_FILE, "w") as f: json.dump(res, f)
+    return res
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for folder in (base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"):
@@ -86,7 +104,7 @@ def find_libusb0(name=None):
     return None
 
 def get_backends():
-    res = []
+    res = list()
     try:
         b0 = usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()
         if b0: res.append(("b0", b0))
@@ -99,28 +117,32 @@ def get_backends():
 
 class Api:
     def __init__(self):
-        self.dmx, self.master, self.bo = [0]*512, 1.0, False
+        self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
         self.out_ser, self.udmx_dev, self.out_type, self.running = None, None, "none", True
         self.active_id, self.want_id, self.want_proto = "", "", "opendmx"
         self.usb_status = "Scanning..."
         self.usb_lock = threading.Lock()
         self.data = self._read_disk_data()
+        self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
         self.beat_sync = False
-        self.track_title = "Play Spotify or any music..."
-        self.palette = [(255, 0, 100), (0, 200, 255), (150, 0, 255)]
-        self.cur_rgb = [0, 200, 255]
-        self.beat_level, self._col_idx, self._last_song = 0.0, 0, ""
+        self.track_title = "Spotify Linked! Play a song..." if self.tok else "Click Connect Spotify or play music..."
+        self.palette = list(((255, 0, 100), (0, 200, 255), (150, 0, 255)))
+        self.cur_rgb = list((0, 200, 255))
+        self.beat_level, self._col_idx, self._last_song, self._srv = 0.0, 0, "", None
         threading.Thread(target=self._dmx_loop, daemon=True).start()
-        threading.Thread(target=self._media_loop, daemon=True).start()
+        threading.Thread(target=self._spotify_and_media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
+
+    def _set_ch(self, ch, val):
+        if 0 <= ch < 512: self.dmx.__setitem__(ch, max(0, min(255, int(val))))
 
     def _read_disk_data(self):
         if os.path.exists(PROJ):
             try:
                 with open(PROJ, "r") as f: d = json.load(f)
                 if d.get("fixtures"):
-                    for fx in d["fixtures"]:
-                        if fx.get("type") in ("RGBDim", "RGB"): fx["type"] = "DimRGB"
+                    for fx in d.get("fixtures", ()):
+                        if fx.get("type") in ("RGBDim", "RGB"): fx.__setitem__("type", "DimRGB")
                     return d
             except: pass
         with open(PROJ, "w") as f: json.dump(DEFAULT_DATA, f)
@@ -136,7 +158,7 @@ class Api:
         self.bo = bool(blackout)
 
     def update_dmx(self, vals):
-        for i, v in enumerate(vals[:512]): self.dmx[i] = max(0, min(255, int(v)))
+        for i, v in enumerate(itertools.islice(vals, 512)): self._set_ch(i, v)
 
     def load_data(self):
         self.data = self._read_disk_data()
@@ -146,40 +168,99 @@ class Api:
         self.data = data
         with open(PROJ, "w") as f: json.dump(data, f)
 
+    def spotify_connect(self):
+        verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        params = urllib.parse.urlencode({"client_id": CID, "response_type": "code", "redirect_uri": REDIR, "code_challenge_method": "S256", "code_challenge": challenge, "scope": "user-read-playback-state user-read-currently-playing"})
+        url = f"{AUTH_URL}?{params}"
+        api_ref = self
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                code = next(iter(q.get("code", ())), "")
+                if code:
+                    try:
+                        api_ref.tok = post_token({"client_id": CID, "grant_type": "authorization_code", "code": code, "redirect_uri": REDIR, "code_verifier": verifier})
+                        api_ref.beat_sync = True
+                        api_ref.track_title = "Spotify Connected!"
+                        msg = b"<h1>Spotify Connected! You can close this tab.</h1>"
+                    except Exception as e:
+                        api_ref.track_title = f"Spotify err: {e}"
+                        msg = f"<h1>Error: {e}</h1>".encode()
+                else: msg = b"<h1>Login cancelled</h1>"
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(msg)
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            def log_message(self, *a): pass
+        def serve():
+            try:
+                if self._srv:
+                    try: self._srv.server_close()
+                    except: pass
+                self._srv = HTTPServer(("127.0.0.1", 8888), Handler)
+                self._srv.serve_forever()
+            except Exception as e: self.track_title = f"Port 8888 err: {e}"
+        threading.Thread(target=serve, daemon=True).start()
+        try: webbrowser.open(url)
+        except: os.startfile(url)
+        self.track_title = "Approve Spotify login in browser..."
+        return self.track_title
+
     def toggle_beat_sync(self):
         self.beat_sync = not self.beat_sync
         return self.beat_sync
 
     def get_sync_state(self):
-        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": self.dmx[:512], "usb": self.usb_status, "active_id": self.active_id}
+        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": list(self.dmx), "usb": self.usb_status, "active_id": self.active_id}
+
     def _apply_beat_frame(self, r, g, b, dim_val, is_hit):
         lib = self._get_full_lib()
-        for f in self.data.get("fixtures", []):
-            chs = list(lib.get(f.get("type"), []))
+        for f in self.data.get("fixtures", ()):
+            chs = list(lib.get(f.get("type"), ()))
             s = int(f.get("start", 1)) - 1
-            if f.get("type") == "BeamZ_JB90R" and s + 5 < 512:
-                self.dmx[s] = dim_val
-                self.dmx[s+1] = r if r > 80 else 0
-                self.dmx[s+2] = g if g > 80 else 0
-                self.dmx[s+3] = b if b > 80 else 0
-                self.dmx[s+5] = 220 if is_hit else 90
+            if f.get("type") == "BeamZ_JB90R":
+                self._set_ch(s, dim_val)
+                self._set_ch(s + 1, r if r > 80 else 0)
+                self._set_ch(s + 2, g if g > 80 else 0)
+                self._set_ch(s + 3, b if b > 80 else 0)
+                self._set_ch(s + 5, 220 if is_hit else 90)
             else:
                 for role, val in (("Dimmer", dim_val), ("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0)):
-                    if role in chs and (s + chs.index(role)) < 512:
-                        self.dmx[s + chs.index(role)] = val
+                    if role in chs: self._set_ch(s + chs.index(role), val)
 
-    def _media_loop(self):
+    def _spotify_and_media_loop(self):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         while self.running:
-            if HAS_MEDIA:
+            got_sp = False
+            if self.tok:
+                try:
+                    if time.time() > self.tok.get("expires_at", 0) and self.tok.get("refresh_token"):
+                        self.tok = post_token({"client_id": CID, "grant_type": "refresh_token", "refresh_token": self.tok.get("refresh_token")})
+                    req = urllib.request.Request(PLAYER_URL, headers={"Authorization": "Bearer " + self.tok.get("access_token", "")})
+                    resp = urllib.request.urlopen(req, timeout=5)
+                    if resp.status == 204:
+                        self.track_title = "⏸ Nothing playing on Spotify"; got_sp = True
+                    else:
+                        cur = json.loads(resp.read().decode("utf-8"))
+                        item = cur.get("item") if cur else None
+                        if item:
+                            got_sp = True
+                            artist = next(iter(item.get("artists", ())), {}).get("name", "")
+                            song = f"{artist} - {item.get('name', '')}".strip(" -")
+                            self.track_title = ("🎵 " if cur.get("is_playing") else "⏸ ") + song
+                            img_url = next(iter(item.get("album", {}).get("images", ())), {}).get("url", "")
+                            if song != self._last_song and img_url:
+                                self._last_song = song
+                                raw = urllib.request.urlopen(img_url, timeout=5).read()
+                                self.palette = extract_palette(raw)
+                                self.cur_rgb = list(next(iter(self.palette), (0, 200, 255)))
+                except: pass
+            if not got_sp and HAS_MEDIA:
                 try:
                     async def poll():
                         mgr = await MediaManager.request_async()
                         sess = mgr.get_current_session()
-                        if not sess:
-                            self.track_title = "Play Spotify or any music..."
-                            return
+                        if not sess: return
                         info = await sess.try_get_media_properties_async()
                         pb = sess.get_playback_info()
                         playing = (pb.playback_status == 4) if pb else True
@@ -194,18 +275,16 @@ class Api:
                             buf = bytearray(stream.size)
                             reader.read_bytes(buf)
                             self.palette = extract_palette(bytes(buf))
-                            self.cur_rgb = list(self.palette[0])
+                            self.cur_rgb = list(next(iter(self.palette), (0, 200, 255)))
                     loop.run_until_complete(poll())
                 except: pass
             time.sleep(1.5)
 
     def _beat_loop(self):
-        avg_energy, last_hit = 0.01, 0.0
+        avg, hit = 0.01, 0.0
         while self.running:
             if not self.beat_sync or not HAS_AUDIO:
-                self.beat_level = 0.0
-                time.sleep(0.1)
-                continue
+                self.beat_level = 0.0; time.sleep(0.1); continue
             try:
                 spk = sc.default_speaker()
                 mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
@@ -213,29 +292,30 @@ class Api:
                     while self.running and self.beat_sync:
                         data = rec.record(numframes=1024).flatten()
                         fft = np.abs(np.fft.rfft(data))
-                        bass = float(np.mean(fft[1:12]))
-                        avg_energy = avg_energy * 0.90 + bass * 0.10
-                        ratio = bass / max(avg_energy, 1e-5)
+                        bass = float(np.mean(fft.take(range(1, 12))))
+                        avg = avg * 0.90 + bass * 0.10
+                        ratio = bass / max(avg, 1e-5)
                         now = time.time()
-                        is_hit = ratio > 1.45 and (now - last_hit) > 0.22 and bass > 0.05
+                        is_hit = ratio > 1.45 and (now - hit) > 0.22 and bass > 0.05
                         if is_hit:
-                            last_hit = now
+                            hit = now
                             self._col_idx = (self._col_idx + 1) % len(self.palette)
-                            self.cur_rgb = list(self.palette[self._col_idx])
+                            self.cur_rgb = list(self.palette.__getitem__(self._col_idx))
                         dim = min(255, max(45, int(min(1.0, ratio * 0.65) * 255))) if bass > 0.01 else 30
                         self.beat_level = dim / 255.0
-                        self._apply_beat_frame(self.cur_rgb[0], self.cur_rgb[1], self.cur_rgb[2], dim, is_hit)
+                        r, g, b = self.cur_rgb
+                        self._apply_beat_frame(r, g, b, dim, is_hit)
             except: time.sleep(0.5)
 
     def scan_all(self):
-        outs, ins = [], []
+        outs, ins = list(), list()
         try:
             for port in serial.tools.list_ports.comports():
                 outs.append({"id": f"com:{port.device}", "name": f"{port.device} - {port.description}"})
                 ins.append({"id": f"com:{port.device}", "name": f"{port.device} - {port.description}"})
         except: pass
         if self.active_id.startswith("udmx:"):
-            outs.append({"id": self.active_id, "name": "uDMX USB [Connected]"})
+            outs.append({"id": self.active_id, "name": "uDMX USB (Connected)"})
         elif HAS_USB:
             with self.usb_lock:
                 seen = set()
@@ -247,7 +327,7 @@ class Api:
                             if key == (0x16C0, 0x05DC) or bname == "b0":
                                 seen.add(key)
                                 dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
-                                outs.append({"id": dev_id, "name": f"uDMX USB [{d.idVendor:04X}:{d.idProduct:04X}]"})
+                                outs.append({"id": dev_id, "name": f"uDMX USB ({d.idVendor:04X}:{d.idProduct:04X})"})
                                 if not self.want_id: self.want_id = dev_id
                     except: pass
         return {"outs": outs, "ins": ins, "active": self.active_id, "status": self.usb_status}
@@ -256,33 +336,29 @@ class Api:
         if self.out_ser:
             try: self.out_ser.close()
             except: pass
-            self.out_ser = None
+        self.out_ser = None
         if self.udmx_dev:
             try: usb.util.dispose_resources(self.udmx_dev)
             except: pass
-            self.udmx_dev = None
-        self.out_type = "none"
+        self.udmx_dev = None; self.out_type = "none"
 
     def _open_device(self, dev_id, proto):
         self._close_handles()
         if not dev_id:
-            self.active_id, self.usb_status = "", "No output"
-            return
+            self.active_id, self.usb_status = "", "No output"; return
         if dev_id.startswith("udmx:"):
             try:
                 _, bname, vid, pid = dev_id.split(":")
                 be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
                 dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
-                if not dev:
-                    self.usb_status = "uDMX disconnected (waiting...)"
-                    return
+                if not dev: self.usb_status = "uDMX disconnected (waiting...)"; return
                 try: dev.set_configuration()
                 except: pass
                 self.udmx_dev, self.out_type, self.active_id = dev, "udmx", dev_id
                 self.usb_status = "uDMX Locked & Stable"
             except Exception as e: self.usb_status = f"USB Err: {e}"
         elif dev_id.startswith("com:"):
-            port = dev_id.split(":", 1)[1]
+            _, _, port = dev_id.partition(":")
             try:
                 self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
                 self.out_type, self.active_id = proto, dev_id
@@ -298,14 +374,14 @@ class Api:
 
     def _build_frame(self):
         lib = self._get_full_lib()
-        scale_map = [True] * 512
-        for f in self.data.get("fixtures", []):
-            chs = list(lib.get(f.get("type"), []))
+        scale_map = list((True,) * 512)
+        for f in self.data.get("fixtures", ()):
+            chs = list(lib.get(f.get("type"), ()))
             s = int(f.get("start", 1)) - 1
             for o, role in enumerate(chs):
-                if s + o < 512 and role not in LIGHT_ROLES: scale_map[s + o] = False
+                if s + o < 512 and role not in LIGHT_ROLES: scale_map.__setitem__(s + o, False)
         mult = 0.0 if self.bo else self.master
-        return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
+        return list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo else v) for i, v in enumerate(self.dmx))
 
     def _dmx_loop(self):
         fails = 0
@@ -316,8 +392,8 @@ class Api:
                     frame = self._build_frame()
                     try:
                         if self.out_type == "udmx" and self.udmx_dev:
-                            last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
-                            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=300)
+                            last_ch = next((i + 1 for i in range(511, 31, -1) if frame.__getitem__(i) > 0), 32)
+                            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(itertools.islice(frame, last_ch)), timeout=300)
                             fails = 0
                         elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
                             self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
