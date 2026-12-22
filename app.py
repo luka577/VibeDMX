@@ -7,7 +7,7 @@ try: ctypes.windll.winmm.timeBeginPeriod(1)
 except: pass
 
 try:
-    import usb.core, usb.backend.libusb0, libusb_package
+    import usb.core, usb.util, usb.backend.libusb0, libusb_package
     HAS_USB = True
 except:
     HAS_USB = False
@@ -28,31 +28,29 @@ CID = "eb8ebea8c87a411d85c811c0b9588315"
 REDIR = f"http://127{p}0{p}0{p}1:8888/callback"
 AUTH_URL = f"https://accounts{p}spotify{p}com/authorize"
 TOKEN_URL = f"https://accounts{p}spotify{p}com/api/token"
-PLAYER_URL = f"https://api{p}spotify{p}com/v1/me/player"
+PLAYER_URL = f"https://api{p}spotify{p}com/v1/me/player/currently-playing"
 
 BASE_LIB = {
-    "BeamZ_JB90R": ("Dimmer", "Red/Purple", "Green/Blue", "White/Orange", "Strobe", "Motor", "Program"),
-    "RGB": ("Red", "Green", "Blue"),
     "DimRGB": ("Dimmer", "Red", "Green", "Blue"),
-    "RGBDim": ("Red", "Green", "Blue", "Dimmer"),
-    "RGBW": ("Red", "Green", "Blue", "White"),
+    "DimRGBW": ("Dimmer", "Red", "Green", "Blue", "White"),
     "RGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Program"),
-    "DimRGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Program"),
+    "BeamZ_JB90R": ("Dimmer", "Red/Purple", "Green/Blue", "White/Orange", "Strobe", "Motor", "Program"),
+    "MovingHead": ("Dimmer", "Pan", "Tilt", "Red", "Green", "Blue"),
     "Dimmer": ("Dimmer",),
-    "MovingHead": ("Pan", "Tilt", "Dimmer", "Red", "Green", "Blue")
+    "RGB": ("Red", "Green", "Blue")
 }
 
 LIGHT_ROLES = {"Dimmer", "Red", "Green", "Blue", "White", "Amber", "UV", "Red/Purple", "Green/Blue", "White/Orange"}
 
 DEFAULT_DATA = {
-    "fixtures": (
+    "fixtures": [
         {"name": "BeamZ JB90R Star Ball", "type": "BeamZ_JB90R", "start": 1},
-        {"name": "Generic RGB Par", "type": "RGB6", "start": 8}
-    ),
+        {"name": "RGB Par (6ch)", "type": "RGB6", "start": 8}
+    ],
     "scenes": {
-        "Party Mix": list((255, 255, 0, 120, 0, 180, 0, 0, 100, 255, 0, 0, 255)) + list(bytearray(499)),
-        "Chill Blue": list((255, 0, 255, 0, 0, 60, 0, 0, 50, 255, 0, 0, 255)) + list(bytearray(499)),
-        "All Off": list(bytearray(512))
+        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 255, 0, 100, 255, 0, 0] + [0]*499,
+        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 255, 0, 50, 255, 0, 0] + [0]*499,
+        "All Off": [0]*512
     }
 }
 def get_cover_rgb(url):
@@ -98,6 +96,8 @@ class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
         self.out_ser, self.udmx_dev, self.out_type, self.running = None, None, "none", True
+        self.active_id, self.last_dev_id, self.last_proto, self.usb_status = "", "", "opendmx", "Scanning..."
+        self.usb_lock = threading.Lock()
         self.data = self._read_disk_data()
         self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
         self.sp_sync, self.sp_active = bool(self.tok), False
@@ -110,7 +110,15 @@ class Api:
         if os.path.exists(PROJ):
             try:
                 with open(PROJ, "r") as f: d = json.load(f)
-                if d.get("fixtures"): return d
+                if d.get("fixtures"):
+                    changed = False
+                    for fx in d["fixtures"]:
+                        if fx.get("type") in ("RGBDim", "RGB"):
+                            fx["type"] = "DimRGB"
+                            changed = True
+                    if changed:
+                        with open(PROJ, "w") as f: json.dump(d, f)
+                    return d
             except: pass
         with open(PROJ, "w") as f: json.dump(DEFAULT_DATA, f)
         return DEFAULT_DATA
@@ -145,7 +153,7 @@ class Api:
                 self.dmx[s+1], self.dmx[s+2], self.dmx[s+3] = r, g, b
                 if self.dmx[s+5] == 0: self.dmx[s+5] = 120
             else:
-                for role, val in (("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0), ("Mode", 0), ("Dimmer", 255)):
+                for role, val in (("Dimmer", 255), ("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0)):
                     if role in chs and (s + chs.index(role)) < 512:
                         self.dmx[s + chs.index(role)] = val
 
@@ -188,7 +196,7 @@ class Api:
         return self.sp_sync
 
     def get_spotify_state(self):
-        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb, "active": self.sp_active, "dmx": self.dmx[:512]}
+        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb, "active": self.sp_active, "dmx": self.dmx[:512], "usb": self.usb_status, "active_id": self.active_id}
 
     def _spotify_loop(self):
         while self.running:
@@ -204,7 +212,7 @@ class Api:
                         cur = json.loads(resp.read().decode("utf-8"))
                         if cur and cur.get("is_playing") and cur.get("item"):
                             self.sp_active = True; item = cur["item"]
-                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']} ({len(self.data.get('fixtures',[]))} lamps)"
+                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']}"
                             imgs = item.get("album", {}).get("images", list())
                             if imgs and (imgs[0]["url"] != self.last_img or self.sp_rgb == list((0, 0, 0))):
                                 self.last_img = imgs[0]["url"]
@@ -213,8 +221,9 @@ class Api:
                         else:
                             self.sp_active = False; self.sp_track = "⏸ Spotify Paused"
                 except Exception as e:
-                    self.sp_active = False; self.sp_track = f"Spotify: {e}"
-            time.sleep(1.2)
+                    self.sp_active = False
+                    self.sp_track = "Spotify: Add email in Dashboard User Management (403)" if "403" in str(e) else f"Spotify: {e}"
+            time.sleep(1.5)
 
     def scan_all(self):
         outs, ins = list(), list()
@@ -234,66 +243,98 @@ class Api:
                             seen.add(key)
                             dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
                             outs.append({"id": dev_id, "name": f"uDMX USB [{d.idVendor:04X}:{d.idProduct:04X}]"})
-                            if self.out_type == "none": self.set_output(dev_id, "opendmx")
+                            if self.out_type == "none":
+                                self.set_output(dev_id, "opendmx")
                 except: pass
-        return {"outs": outs, "ins": ins}
+        return {"outs": outs, "ins": ins, "active": self.active_id, "status": self.usb_status}
 
-    def set_output(self, dev_id, proto):
+    def _close_handles(self):
         if self.out_ser:
             try: self.out_ser.close()
             except: pass
-            self.out_ser = None
-        self.udmx_dev, self.out_type = None, "none"
-        if not dev_id: return "No output"
-        if dev_id.startswith("udmx:"):
-            try:
-                _, bname, vid, pid = dev_id.split(":")
-                be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
-                dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
-                if not dev: return "uDMX not found"
-                try: dev.set_configuration()
-                except: pass
-                self.udmx_dev, self.out_type = dev, "udmx"
-                return "uDMX Connected!"
-            except Exception as e: return f"uDMX Error: {e}"
-        elif dev_id.startswith("com:"):
-            port = dev_id.split(":", 1)[1]
-            try:
-                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity="N", stopbits=2, timeout=0.1)
-                self.out_type = proto
-                return f"Connected: {port}"
-            except Exception as e: return f"COM Error: {e}"
-
-    def set_input(self, dev_id): return "Input ready"
-
-    def _build_frame(self):
-        lib = self._get_full_lib()
-        scale_map = [True] * 512
-        for f in self.data.get("fixtures", list()):
-            chs = list(lib.get(f.get("type"), list()))
-            s = int(f.get("start", 1)) - 1
-            for o, role in enumerate(chs):
-                if s + o < 512 and role not in LIGHT_ROLES:
-                    scale_map[s + o] = False
-        mult = 0.0 if self.bo else self.master
-        return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
-
-    def _dmx_loop(self):
-        while self.running:
-            frame = self._build_frame()
-            try:
-                if self.out_type == "udmx" and self.udmx_dev:
-                    last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
-                    self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=100)
-                elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
-                    self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
-                elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
-                    self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
-                    self.out_ser.write(b"\x00" + bytes(frame))
-            except: pass
-            time.sleep(0.028)
-
-if __name__ == "__main__":
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
-    webview.start()
+self.out_ser = None
+if self.udmx_dev:
+try: usb.util.dispose_resources(self.udmx_dev)
+except: pass
+self.udmx_dev = None
+self.out_type = "none"
+def set_output(self, dev_id, proto):
+with self.usb_lock:
+self._close_handles()
+self.active_id = dev_id or ""
+if not dev_id:
+self.last_dev_id = ""
+self.usb_status = "No output"
+return self.usb_status
+self.last_dev_id = dev_id
+self.last_proto = proto or "opendmx"
+if dev_id.startswith("udmx:"):
+try:
+_, bname, vid, pid = dev_id.split(":")
+be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
+dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
+if not dev:
+self.usb_status = "uDMX disconnected (retrying...)"
+return self.usb_status
+try: dev.set_configuration()
+except: pass
+self.udmx_dev, self.out_type = dev, "udmx"
+self.usb_status = "uDMX Connected (Stable)"
+return self.usb_status
+except Exception as e:
+self.usb_status = f"USB Err: {e}"
+return self.usb_status
+elif dev_id.startswith("com:"):
+port = dev_id.split(":", 1)[1]
+try:
+self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
+self.out_type = self.last_proto
+self.usb_status = f"Connected: {port}"
+return self.usb_status
+except Exception as e:
+self.usb_status = f"COM Err: {e}"
+return self.usb_status
+def set_input(self, dev_id): return "Input ready"
+def _build_frame(self):
+lib = self._get_full_lib()
+scale_map = [True] * 512
+for f in self.data.get("fixtures", list()):
+chs = list(lib.get(f.get("type"), list()))
+s = int(f.get("start", 1)) - 1
+for o, role in enumerate(chs):
+if s + o < 512 and role not in LIGHT_ROLES:
+scale_map[s + o] = False
+mult = 0.0 if self.bo else self.master
+return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
+def _dmx_loop(self):
+err_count = 0
+while self.running:
+if self.out_type == "none" and self.last_dev_id:
+time.sleep(1.0)
+self.set_output(self.last_dev_id, self.last_proto)
+continue
+frame = self._build_frame()
+with self.usb_lock:
+try:
+if self.out_type == "udmx" and self.udmx_dev:
+last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
+self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=250)
+err_count = 0
+elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
+self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
+err_count = 0
+elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
+self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
+self.out_ser.write(b"\x00" + bytes(frame))
+err_count = 0
+except Exception:
+err_count += 1
+if err_count >= 3:
+self._close_handles()
+self.usb_status = "USB lost — reconnecting..."
+err_count = 0
+time.sleep(0.045)
+if name == "main":
+base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(file)))
+webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
+webview.start()
