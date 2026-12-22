@@ -139,37 +139,42 @@ class Api:
         return self.sp_sync
 
     def get_spotify_state(self):
-        return {"track": self.sp_track, "sync": self.sp_sync, "rgb": self.sp_rgb}
+        return {'track': self.sp_track, 'sync': self.sp_sync, 'rgb': self.sp_rgb, 'active': getattr(self, 'sp_active', False), 'dmx': self.dmx[:32]}
 
     def _spotify_loop(self):
+        self.sp_active = False
         while self.running:
             if self.tok:
                 try:
-                    if time.time() > self.tok.get("expires_at", 0) and self.tok.get("refresh_token"):
-                        self.tok = post_token({"client_id": CID, "grant_type": "refresh_token", "refresh_token": self.tok["refresh_token"]})
-                    req = urllib.request.Request(PLAYER_URL, headers={"Authorization": f"Bearer {self.tok['access_token']}"})
+                    if time.time() > self.tok.get('expires_at', 0) and self.tok.get('refresh_token'):
+                        self.tok = post_token({'client_id': CID, 'grant_type': 'refresh_token', 'refresh_token': self.tok['refresh_token']})
+                    req = urllib.request.Request(PLAYER_URL, headers={'Authorization': 'Bearer ' + self.tok['access_token']})
                     resp = urllib.request.urlopen(req, timeout=5)
                     if resp.status == 204:
-                        self.sp_track = "⏸ Nothing playing on Spotify"
+                        self.sp_active = False
+                        self.sp_track = '⏸ Nothing playing on Spotify'
                     else:
-                        cur = json.loads(resp.read().decode("utf-8"))
-                        if cur and cur.get("is_playing") and cur.get("item"):
-                            item = cur["item"]
-                            self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']}"
-                            imgs = item.get("album", {}).get("images", [])
-                            if imgs and imgs[0]["url"] != self.last_img:
-                                self.last_img = imgs[0]["url"]
-                                r, g, b = get_cover_rgb(self.last_img)
-                                self.sp_rgb = [r, g, b]
-                                if self.sp_sync:
-                                    self.dmx[0], self.dmx[1], self.dmx[2], self.dmx[5] = 255, (255 if r > 120 else 0), (255 if b > 120 else 0), 140
-                                    self.dmx[7], self.dmx[8], self.dmx[9], self.dmx[12] = r, g, b, 255
-                                    self.dirty = True
+                        cur = json.loads(resp.read().decode('utf-8'))
+                        if cur and cur.get('is_playing') and cur.get('item'):
+                            self.sp_active = True
+                            item = cur['item']
+                            self.sp_track = '🎵 ' + item['artists'][0]['name'] + ' - ' + item['name']
+                            imgs = item.get('album', {}).get('images', [])
+                            if imgs and (imgs[0]['url'] != self.last_img or self.sp_rgb == [0, 0, 0]):
+                                self.last_img = imgs[0]['url']
+                                self.sp_rgb = list(get_cover_rgb(self.last_img))
+                            if self.sp_sync:
+                                r, g, b = self.sp_rgb
+                                self.dmx[0], self.dmx[1], self.dmx[2], self.dmx[5] = 255, (255 if r > 120 else 0), (255 if b > 120 else 0), 140
+                                self.dmx[7], self.dmx[8], self.dmx[9], self.dmx[12] = r, g, b, 255
+                                self.dirty = True
                         else:
-                            self.sp_track = "⏸ Spotify Paused"
+                            self.sp_active = False
+                            self.sp_track = '⏸ Spotify Paused'
                 except Exception as e:
-                    self.sp_track = f"Spotify: {e}"
-            time.sleep(1.5)
+                    self.sp_active = False
+                    self.sp_track = 'Spotify: ' + str(e)
+            time.sleep(1.2)
 
     def scan_all(self):
         outs, ins = [], []
