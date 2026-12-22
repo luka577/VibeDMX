@@ -304,57 +304,55 @@ class Api:
         elif dev_id.startswith("com:"):
             port = dev_id.split(":", 1)[1]
             try:
-                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
-self.out_type, self.active_id = proto, dev_id
-self.usb_status = f"Connected: {port}"
-except Exception as e:
-self.usb_status = f"COM Err: {e}"
-def set_output(self, dev_id, proto):
-self.want_id = dev_id or ""
-self.want_proto = proto or "opendmx"
-with self.usb_lock:
-self._open_device(self.want_id, self.want_proto)
-return self.usb_status
-def set_input(self, dev_id): return "Input ready"
-def _build_frame(self):
-lib = self._get_full_lib()
-scale_map = [True] * 512
-for f in self.data.get("fixtures", list()):
-chs = list(lib.get(f.get("type"), list()))
-s = int(f.get("start", 1)) - 1
-for o, role in enumerate(chs):
-if s + o < 512 and role not in LIGHT_ROLES:
-scale_map[s + o] = False
-mult = 0.0 if self.bo else self.master
-return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
-def _dmx_loop(self):
-fails = 0
-while self.running:
-with self.usb_lock:
-if self.want_id and self.out_type == "none":
-self._open_device(self.want_id, self.want_proto)
-if self.out_type != "none":
-frame = self._build_frame()
-try:
-if self.out_type == "udmx" and self.udmx_dev:
-last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
-self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=300)
-fails = 0
-elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
-self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
-fails = 0
-elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
-self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
-self.out_ser.write(b"\x00" + bytes(frame))
-fails = 0
-except Exception:
-fails += 1
-if fails >= 4:
-self._close_handles()
-self.usb_status = "USB interrupted — auto-reconnecting..."
-fails = 0
-time.sleep(0.05)
-if name == "main":
-base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(file)))
-webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
-webview.start()
+                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity="N", stopbits=2, timeout=0.1)
+                self.out_type, self.active_id = proto, dev_id
+                self.usb_status = f"Connected: {port}"
+            except Exception as e:
+                self.usb_status = f"COM Err: {e}"
+
+    def set_input(self, dev_id): return "Input ready"
+
+    def _build_frame(self):
+        lib = self._get_full_lib()
+        scale_map = [True] * 512
+        for f in self.data.get("fixtures", list()):
+            chs = list(lib.get(f.get("type"), list()))
+            s = int(f.get("start", 1)) - 1
+            for o, role in enumerate(chs):
+                if s + o < 512 and role not in LIGHT_ROLES:
+                    scale_map[s + o] = False
+        mult = 0.0 if self.bo else self.master
+        return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
+
+    def _dmx_loop(self):
+        fails = 0
+        while self.running:
+            with self.usb_lock:
+                if self.want_id and self.out_type == "none":
+                    self._open_device(self.want_id, self.want_proto)
+                if self.out_type != "none":
+                    frame = self._build_frame()
+                    try:
+                        if self.out_type == "udmx" and self.udmx_dev:
+                            last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
+                            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=300)
+                            fails = 0
+                        elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
+                            self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
+                            fails = 0
+                        elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
+                            self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
+                            self.out_ser.write(b"\x00" + bytes(frame))
+                            fails = 0
+                    except Exception:
+                        fails += 1
+                        if fails >= 4:
+                            self._close_handles()
+                            self.usb_status = "USB interrupted - auto-reconnecting..."
+                            fails = 0
+            time.sleep(0.05)
+
+if __name__ == "__main__":
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    webview.create_window("VibeDMX Studio", os.path.join(base, "ui.html"), js_api=Api(), width=1180, height=740, background_color="#0f1117")
+    webview.start()
