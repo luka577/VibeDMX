@@ -19,14 +19,14 @@ def make_splash():
     draw.text((220, 95), "VibeDMX Studio", fill="#38bdf8", font=f_title)
     draw.text((222, 145), "DMX512 & Beat-Sync Controller", fill="#e2e8f0", font=f_sub)
     draw.text((222, 185), "Starting USB & Audio Engine...", fill="#94a3b8", font=f_sub)
-    draw.text((222, 235), "v3.1.0  |  Open-Source Edition", fill="#64748b", font=f_ver)
+    draw.text((222, 235), "v3.1.1  |  Open-Source Edition", fill="#64748b", font=f_ver)
     img.save("splash.png", "PNG")
 
 def make_version_file():
     info = """VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 1, 0, 0),
-    prodvers=(3, 1, 0, 0),
+    filevers=(3, 1, 1, 0),
+    prodvers=(3, 1, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -42,12 +42,12 @@ def make_version_file():
           (
             StringStruct('CompanyName', 'VibeDMX'),
             StringStruct('FileDescription', 'VibeDMX Studio - DMX512 Lighting Controller'),
-            StringStruct('FileVersion', '3.1.0.0'),
+            StringStruct('FileVersion', '3.1.1.0'),
             StringStruct('InternalName', 'VibeDMX'),
             StringStruct('LegalCopyright', 'Copyright (c) 2026 VibeDMX'),
             StringStruct('OriginalFilename', 'VibeDMX.exe'),
             StringStruct('ProductName', 'VibeDMX Studio'),
-            StringStruct('ProductVersion', '3.1.0.0')
+            StringStruct('ProductVersion', '3.1.1.0')
           )
         ),
       )
