@@ -57,7 +57,6 @@ DEFAULT_DATA = {
         "All Off": [0]*512
     }
 }
-
 def extract_palette(img_bytes):
     if not HAS_PIL or not img_bytes:
         return [(255, 0, 100), (0, 180, 255), (140, 0, 255)]
@@ -74,11 +73,11 @@ def extract_palette(img_bytes):
     for _, col in scored:
         if all(sum(abs(col[i] - p[i]) for i in range(3)) > 140 for p in pal):
             pal.append(col)
-        if len(pal) == 3:
-            break
+        if len(pal) == 3: break
     while len(pal) < 3:
         pal.append([(255, 20, 80), (0, 200, 255), (160, 0, 255)][len(pal)])
     return pal
+
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for folder in (base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"):
@@ -87,7 +86,7 @@ def find_libusb0(name=None):
     return None
 
 def get_backends():
-    res = list()
+    res = []
     try:
         b0 = usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()
         if b0: res.append(("b0", b0))
@@ -100,21 +99,17 @@ def get_backends():
 
 class Api:
     def __init__(self):
-        self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
+        self.dmx, self.master, self.bo = [0]*512, 1.0, False
         self.out_ser, self.udmx_dev, self.out_type, self.running = None, None, "none", True
         self.active_id, self.want_id, self.want_proto = "", "", "opendmx"
         self.usb_status = "Scanning..."
         self.usb_lock = threading.Lock()
         self.data = self._read_disk_data()
-
         self.beat_sync = False
         self.track_title = "Play Spotify or any music..."
         self.palette = [(255, 0, 100), (0, 200, 255), (150, 0, 255)]
         self.cur_rgb = [0, 200, 255]
-        self.beat_level = 0.0
-        self._col_idx = 0
-        self._last_song = ""
-
+        self.beat_level, self._col_idx, self._last_song = 0.0, 0, ""
         threading.Thread(target=self._dmx_loop, daemon=True).start()
         threading.Thread(target=self._media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
@@ -125,8 +120,7 @@ class Api:
                 with open(PROJ, "r") as f: d = json.load(f)
                 if d.get("fixtures"):
                     for fx in d["fixtures"]:
-                        if fx.get("type") in ("RGBDim", "RGB"):
-                            fx["type"] = "DimRGB"
+                        if fx.get("type") in ("RGBDim", "RGB"): fx["type"] = "DimRGB"
                     return d
             except: pass
         with open(PROJ, "w") as f: json.dump(DEFAULT_DATA, f)
@@ -157,20 +151,11 @@ class Api:
         return self.beat_sync
 
     def get_sync_state(self):
-        return {
-            "track": self.track_title,
-            "sync": self.beat_sync,
-            "rgb": self.cur_rgb,
-            "beat": round(self.beat_level, 2),
-            "dmx": self.dmx[:512],
-            "usb": self.usb_status,
-            "active_id": self.active_id
-        }
-
+        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": self.dmx[:512], "usb": self.usb_status, "active_id": self.active_id}
     def _apply_beat_frame(self, r, g, b, dim_val, is_hit):
         lib = self._get_full_lib()
-        for f in self.data.get("fixtures", list()):
-            chs = list(lib.get(f.get("type"), list()))
+        for f in self.data.get("fixtures", []):
+            chs = list(lib.get(f.get("type"), []))
             s = int(f.get("start", 1)) - 1
             if f.get("type") == "BeamZ_JB90R" and s + 5 < 512:
                 self.dmx[s] = dim_val
@@ -215,8 +200,7 @@ class Api:
             time.sleep(1.5)
 
     def _beat_loop(self):
-        avg_energy = 0.01
-        last_hit = 0.0
+        avg_energy, last_hit = 0.01, 0.0
         while self.running:
             if not self.beat_sync or not HAS_AUDIO:
                 self.beat_level = 0.0
@@ -241,11 +225,10 @@ class Api:
                         dim = min(255, max(45, int(min(1.0, ratio * 0.65) * 255))) if bass > 0.01 else 30
                         self.beat_level = dim / 255.0
                         self._apply_beat_frame(self.cur_rgb[0], self.cur_rgb[1], self.cur_rgb[2], dim, is_hit)
-            except Exception:
-                time.sleep(0.5)
+            except: time.sleep(0.5)
 
     def scan_all(self):
-        outs, ins = list(), list()
+        outs, ins = [], []
         try:
             for port in serial.tools.list_ports.comports():
                 outs.append({"id": f"com:{port.device}", "name": f"{port.device} - {port.description}"})
@@ -265,8 +248,7 @@ class Api:
                                 seen.add(key)
                                 dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
                                 outs.append({"id": dev_id, "name": f"uDMX USB [{d.idVendor:04X}:{d.idProduct:04X}]"})
-                                if not self.want_id:
-                                    self.want_id = dev_id
+                                if not self.want_id: self.want_id = dev_id
                     except: pass
         return {"outs": outs, "ins": ins, "active": self.active_id, "status": self.usb_status}
 
@@ -284,8 +266,7 @@ class Api:
     def _open_device(self, dev_id, proto):
         self._close_handles()
         if not dev_id:
-            self.active_id = ""
-            self.usb_status = "No output"
+            self.active_id, self.usb_status = "", "No output"
             return
         if dev_id.startswith("udmx:"):
             try:
@@ -299,28 +280,30 @@ class Api:
                 except: pass
                 self.udmx_dev, self.out_type, self.active_id = dev, "udmx", dev_id
                 self.usb_status = "uDMX Locked & Stable"
-            except Exception as e:
-                self.usb_status = f"USB Err: {e}"
+            except Exception as e: self.usb_status = f"USB Err: {e}"
         elif dev_id.startswith("com:"):
             port = dev_id.split(":", 1)[1]
             try:
-                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity="N", stopbits=2, timeout=0.1)
+                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
                 self.out_type, self.active_id = proto, dev_id
                 self.usb_status = f"Connected: {port}"
-            except Exception as e:
-                self.usb_status = f"COM Err: {e}"
+            except Exception as e: self.usb_status = f"COM Err: {e}"
+
+    def set_output(self, dev_id, proto):
+        self.want_id, self.want_proto = dev_id or "", proto or "opendmx"
+        with self.usb_lock: self._open_device(self.want_id, self.want_proto)
+        return self.usb_status
 
     def set_input(self, dev_id): return "Input ready"
 
     def _build_frame(self):
         lib = self._get_full_lib()
         scale_map = [True] * 512
-        for f in self.data.get("fixtures", list()):
-            chs = list(lib.get(f.get("type"), list()))
+        for f in self.data.get("fixtures", []):
+            chs = list(lib.get(f.get("type"), []))
             s = int(f.get("start", 1)) - 1
             for o, role in enumerate(chs):
-                if s + o < 512 and role not in LIGHT_ROLES:
-                    scale_map[s + o] = False
+                if s + o < 512 and role not in LIGHT_ROLES: scale_map[s + o] = False
         mult = 0.0 if self.bo else self.master
         return [int(round(v * mult)) if scale_map[i] else (0 if self.bo else v) for i, v in enumerate(self.dmx)]
 
@@ -328,8 +311,7 @@ class Api:
         fails = 0
         while self.running:
             with self.usb_lock:
-                if self.want_id and self.out_type == "none":
-                    self._open_device(self.want_id, self.want_proto)
+                if self.want_id and self.out_type == "none": self._open_device(self.want_id, self.want_proto)
                 if self.out_type != "none":
                     frame = self._build_frame()
                     try:
@@ -344,7 +326,7 @@ class Api:
                             self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
                             self.out_ser.write(b"\x00" + bytes(frame))
                             fails = 0
-                    except Exception:
+                    except:
                         fails += 1
                         if fails >= 4:
                             self._close_handles()
