@@ -51,8 +51,8 @@ input[type=color]{padding:0;width:44px;height:32px;border:none;background:none;c
 <button id="secretTab" class="tab" style="display:none;border-color:#a855f7;color:#d8b4fe" onclick="tab('uni',this)">🔓 Universe (512)</button>
 </div>
 <main>
-<div id="easy" class="panel active">
-<div class="card row" style="border-color:#1db95455"><button style="background:#1db954;border-color:#1db954;color:#000" onclick="spConn()">🎧 Connect Spotify</button><button id="spSyncBtn" onclick="spTog()">Sync: OFF</button><span id="spCol" style="width:18px;height:18px;border-radius:4px;background:#000;border:1px solid #334155"></span><span id="spTxt" style="color:#1db954;font-weight:600">Ready</span></div>
+<div id="easy" class="panel active"><div class="card row" style="border-color:#1db95455"><button id="spSyncBtn" class="blue" onclick="spTog()">🎵 Music Beat Sync: OFF</button><span id="spCol" style="width:22px;height:22px;border-radius:6px;background:#000;border:1px solid #334155;transition:transform 0.08s"></span><span id="spTxt" style="color:#1db954;font-weight:600">Play Spotify or any music...</span></div>
+
 <div class="card row"><input id="scName" placeholder="Scene name..."><button class="blue" onclick="saveSc()">+ Save Scene</button></div>
 <div id="easyList"></div>
 </div>
@@ -61,16 +61,16 @@ input[type=color]{padding:0;width:44px;height:32px;border:none;background:none;c
 <div id="patch" class="panel"><div class="card row"><select id="libType"></select><input id="fixName" placeholder="Name"><input id="fixCh" type="number" min="1" max="512" value="1" style="width:70px"><button class="blue" onclick="addFix()">+ Add Fixture</button></div><div id="patchList"></div></div>
 <div id="studio" class="panel">
 <div class="card"><strong>🌐 Fixture Catalog</strong><div class="row"><input id="catSearch" placeholder="Search brand or fixture..." style="flex:1" oninput="renderCatalog()"></div><div id="catList" class="cat-list"></div></div>
-<div class="card"><strong>🔧 Custom Fixture Builder</strong><div class="row"><input id="cName" placeholder="Brand + Model" style="flex:1"><label>Channels: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Save</button></div><div id="cChannels" class="row"></div></div>
+<div class="card"><strong>🔧 Custom Fixture Builder (CH 1 = Dimmer)</strong><div class="row"><input id="cName" placeholder="Brand + Model" style="flex:1"><label>Channels: <input id="cCount" type="number" min="1" max="16" value="4" style="width:65px" onchange="buildBuilder()"></label><button class="green" onclick="saveCustomFix()">💾 Save</button></div><div id="cChannels" class="row"></div></div>
 <div id="customList"></div>
 </div>
 <div id="uni" class="panel"><div id="uniBanks" class="row" style="margin-bottom:12px"></div><div id="uniFaders" class="faders"></div></div>
 </main>
 <script>
-const BASE_LIB={BeamZ_JB90R:Array.of("Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"),RGB:Array.of("Red","Green","Blue"),DimRGB:Array.of("Dimmer","Red","Green","Blue"),RGBDim:Array.of("Red","Green","Blue","Dimmer"),RGBW:Array.of("Red","Green","Blue","White"),RGB6:Array.of("Dimmer","Red","Green","Blue","Strobe","Program"),DimRGB6:Array.of("Dimmer","Red","Green","Blue","Strobe","Program"),Dimmer:Array.of("Dimmer"),MovingHead:Array.of("Pan","Tilt","Dimmer","Red","Green","Blue")};
-const CATALOG={"BeamZ BBP94 Uplight":Array.of("Red","Green","Blue","White","Amber","UV"),"BeamZ MHL74 Wash":Array.of("Pan","Tilt","Dimmer","Strobe","Red","Green","Blue","White"),"Chauvet SlimPAR 56":Array.of("Red","Green","Blue","Macro","Strobe","Mode","Dimmer"),"Chauvet Intimidator Spot 110":Array.of("Pan","Tilt","Color","Gobo","Strobe","Dimmer","Speed"),"ADJ Mega Par Profile":Array.of("Red","Green","Blue","UV","Macro","Strobe","Dimmer"),"Cameo Flat Pro 7":Array.of("Dimmer","Strobe","Red","Green","Blue","White","Amber"),"Stairville LED Par 56":Array.of("Mode","Red","Green","Blue","Dimmer"),"Showtec Phantom 25 LED":Array.of("Pan","Tilt","Color","Gobo","Strobe","Dimmer"),"Generic Smoke Machine":Array.of("Fog Output")};
+const BASE_LIB={DimRGB:Array.of("Dimmer","Red","Green","Blue"),DimRGBW:Array.of("Dimmer","Red","Green","Blue","White"),RGB6:Array.of("Dimmer","Red","Green","Blue","Strobe","Program"),BeamZ_JB90R:Array.of("Dimmer","Red/Purple","Green/Blue","White/Orange","Strobe","Motor","Program"),MovingHead:Array.of("Dimmer","Pan","Tilt","Red","Green","Blue"),Dimmer:Array.of("Dimmer"),RGB:Array.of("Red","Green","Blue")};
+const CATALOG={"BeamZ BBP94 Uplight":Array.of("Dimmer","Red","Green","Blue","White","Amber","UV"),"BeamZ MHL74 Wash":Array.of("Dimmer","Pan","Tilt","Strobe","Red","Green","Blue","White"),"Chauvet SlimPAR 56":Array.of("Dimmer","Red","Green","Blue","Macro","Strobe","Mode"),"Chauvet Intimidator Spot 110":Array.of("Dimmer","Pan","Tilt","Color","Gobo","Strobe","Speed"),"ADJ Mega Par Profile":Array.of("Dimmer","Red","Green","Blue","UV","Macro","Strobe"),"Cameo Flat Pro 7":Array.of("Dimmer","Strobe","Red","Green","Blue","White","Amber"),"Stairville LED Par 56":Array.of("Dimmer","Mode","Red","Green","Blue"),"Showtec Phantom 25 LED":Array.of("Dimmer","Pan","Tilt","Color","Gobo","Strobe"),"Generic Smoke Machine":Array.of("Fog Output")};
 const GELS={"-- Color Gels --":null,"LEE 004 Bastard Amber":Array.of(255,148,65),"LEE 010 Medium Yellow":Array.of(255,173,0),"LEE 019 Fire":Array.of(255,69,0),"LEE 026 Bright Red":Array.of(255,30,0),"LEE 049 Medium Purple":Array.of(255,53,119),"LEE 058 Lavender":Array.of(255,143,199),"LEE 068 Sky Blue":Array.of(96,230,255),"LEE 071 Tokyo Blue":Array.of(0,71,255),"LEE 079 Just Blue":Array.of(0,180,255),"LEE 088 Lime Green":Array.of(255,207,30),"LEE 105 Orange":Array.of(255,120,0),"LEE 106 Primary Red":Array.of(255,41,0),"LEE 115 Peacock Blue":Array.of(116,255,156),"LEE 120 Deep Blue":Array.of(0,118,255),"LEE 139 Primary Green":Array.of(96,255,0),"LEE 164 Flame Red":Array.of(255,68,8),"LEE 172 Lagoon Blue":Array.of(0,255,197),"LEE 181 Congo Blue":Array.of(127,84,255),"Rosco R27 Medium Red":Array.of(255,39,11),"Rosco R80 Primary Blue":Array.of(0,233,255)};
-const ROLES=Array.of("Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Pan","Tilt","Motor","Program","Mode","Gobo","Speed");
+const ROLES=Array.of("Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Program","Pan","Tilt","Motor","Mode","Gobo","Speed");
 
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:new Array(),scenes:{},custom_lib:{}},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
 const api=()=>window.pywebview&&window.pywebview.api?window.pywebview.api:null;
@@ -81,20 +81,18 @@ const toHex=(r,g,b)=>"#"+Array.of(r,g,b).map(x=>Math.max(0,Math.min(255,x)).toSt
 
 function clickLogo(){vClicks++;clearTimeout(vTmr);if(vClicks>=3){vClicks=0;const b=secretTab;b.style.display=b.style.display==="none"?"inline-block":"none";if(b.style.display!=="none"){buildUni();tab("uni",b);}}else vTmr=setTimeout(()=>vClicks=0,1000);}
 const tmr=setInterval(async()=>{if(api()&&!booted){booted=true;clearInterval(tmr);await getPorts();data=await api().load_data();if(!data.custom_lib)data.custom_lib={};buildDesk();buildBuilder();render();}},250);
-async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));stat.textContent=r.outs.length+" port(s)";}
+async function getPorts(){if(!api())return;const r=await api().scan_all();outPort.replaceChildren(new Option("-- Select Output --",""),...r.outs.map(p=>new Option(p.name,p.id)));inPort.replaceChildren(new Option("-- Select Input --",""),...r.ins.map(p=>new Option(p.name,p.id)));if(r.active)outPort.value=r.active;stat.textContent=r.status||(r.outs.length+" port(s)");}
 const connOut=async()=>api()&&(stat.textContent=await api().set_output(outPort.value,proto.value));
 const connIn=async()=>api()&&(stat.textContent=await api().set_input(inPort.value));
 function tab(id,b){document.querySelectorAll('.panel,.tab').forEach(e=>e.classList.remove('active'));document.getElementById(id).classList.add('active');b.classList.add('active');}
 
-async function spConn(){if(api())spTxt.textContent=await api().spotify_connect();}
-async function spTog(){if(!api())return;const s=await api().toggle_spotify_sync();spSyncBtn.textContent="Sync: "+(s?"ON":"OFF");spSyncBtn.className=s?"green":"";}
-setInterval(async()=>{if(!api()||!booted)return;const s=await api().get_spotify_state();const live=s.sync&&s.active;spTxt.textContent=(live?"● LIVE | ":"")+s.track;spSyncBtn.textContent="Sync: "+(s.sync?"ON":"OFF");spSyncBtn.className=s.sync?"green":"";const hex=toHex(...s.rgb);spCol.style.background=hex;spCol.style.boxShadow=live?"0 0 12px "+hex:"none";if(live&&s.dmx){for(let i=0;i<s.dmx.length;i++){if(dmx[i]!==s.dmx[i]){dmx[i]=s.dmx[i];sync(i);}}updateSwatches();}},1000);
+
 
 function updateSwatches(){const lib=getLib();data.fixtures.forEach((f,fi)=>{const chs=lib[f.type]||new Array(),s=f.start-1,k=f.type==="BeamZ_JB90R"?Array.of("Red/Purple","Green/Blue","White/Orange"):Array.of("Red","Green","Blue");const r=chs.includes(k[0])?dmx[s+chs.indexOf(k[0])]:0,g=chs.includes(k[1])?dmx[s+chs.indexOf(k[1])]:0,b=chs.includes(k[2])?dmx[s+chs.indexOf(k[2])]:0;const hex=toHex(r,g,b),sw=document.getElementById("sw_"+fi),pk=document.getElementById("pk_"+fi);if(sw)sw.style.background=hex;if(pk)pk.value=hex;});}
 function sync(c){const v=dmx[c];Array.of('val_','dv_','uv_').forEach(p=>{const e=document.getElementById(p+c);if(e)e.textContent=v;});Array.of('sl_','ds_','us_').forEach(p=>{const e=document.getElementById(p+c);if(e&&+e.value!==v)e.value=v;});}
 function setCh(c,v,dimCh=-1){dmx[c]=+v;sync(c);if(dimCh>=0&&+v>0&&dmx[dimCh]===0){dmx[dimCh]=255;sync(dimCh);}updateSwatches();push();}
-function zeroDesk(){for(let i=0;i<s.dmx.length;i++)setCh(i,0);}
-function applyColors(fi,c1,c2,c3,isWhite=false){const f=data.fixtures[fi],chs=getLib()[f.type]||new Array(),s=f.start-1,k=f.type==="BeamZ_JB90R"?Array.of("Red/Purple","Green/Blue","White/Orange"):Array.of("Red","Green","Blue");Array.of(Array.of(k[0],c1),Array.of(k[1],c2),Array.of(k[2],c3),Array.of("Dimmer",(c1+c2+c3===0&&!isWhite)?0:255)).forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});if(chs.includes("White")){const wi=s+chs.indexOf("White");dmx[wi]=isWhite?255:0;sync(wi);}updateSwatches();push();}
+function zeroDesk(){for(let i=0;i<32;i++)setCh(i,0);}
+function applyColors(fi,c1,c2,c3,isWhite=false){const f=data.fixtures[fi],chs=getLib()[f.type]||new Array(),s=f.start-1,k=f.type==="BeamZ_JB90R"?Array.of("Red/Purple","Green/Blue","White/Orange"):Array.of("Red","Green","Blue");Array.of(Array.of(k[0],c1),Array.of(k[1],c2),Array.of(k[2],c3),Array.of("Dimmer",(c1+c2+c3===0&&!isWhite)?0:255),Array.of("Strobe",0),Array.of("Program",0),Array.of("Mode",0)).forEach(([key,val])=>{const i=chs.indexOf(key);if(i>=0){dmx[s+i]=val;sync(s+i);}});if(chs.includes("White")){const wi=s+chs.indexOf("White");dmx[wi]=isWhite?255:0;sync(wi);}updateSwatches();push();}
 function pushMaster(){if(api())api().set_master(+master.value,bo);}
 function push(){if(lock||!api())return;lock=true;setTimeout(()=>{lock=false;api().update_dmx(dmx);},15);}
 function toggleBO(){bo=!bo;boBtn.classList.toggle('active',bo);pushMaster();}
@@ -127,6 +125,3 @@ return card;
 function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{const b=mk("button","sbtn","▶ "+n);b.onclick=()=>loadSc(n);return b;}));}
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(([k,v])=>new Option(k+" ("+v.length+" ch)",k)));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>{data.fixtures.splice(i,1);save();render();};c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderEasy();renderSc();renderPatch();renderCatalog();}
-</script>
-</body>
-</html>
