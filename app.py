@@ -31,28 +31,28 @@ TOKEN_URL = f"https://accounts{p}spotify{p}com/api/token"
 PLAYER_URL = f"https://api{p}spotify{p}com/v1/me/player"
 
 BASE_LIB = {
-    "BeamZ_JB90R": ["Dimmer", "Red/Purple", "Green/Blue", "White/Orange", "Strobe", "Motor", "Program"],
-    "RGB": ["Red", "Green", "Blue"],
-    "DimRGB": ["Dimmer", "Red", "Green", "Blue"],
-    "RGBDim": ["Red", "Green", "Blue", "Dimmer"],
-    "RGBW": ["Red", "Green", "Blue", "White"],
-    "RGB6": ["Red", "Green", "Blue", "White", "Strobe", "Dimmer"],
-    "DimRGB6": ["Dimmer", "Red", "Green", "Blue", "Strobe", "Mode"],
-    "Dimmer": ["Dimmer"],
-    "MovingHead": ["Pan", "Tilt", "Dimmer", "Red", "Green", "Blue"]
+    "BeamZ_JB90R": ("Dimmer", "Red/Purple", "Green/Blue", "White/Orange", "Strobe", "Motor", "Program"),
+    "RGB": ("Red", "Green", "Blue"),
+    "DimRGB": ("Dimmer", "Red", "Green", "Blue"),
+    "RGBDim": ("Red", "Green", "Blue", "Dimmer"),
+    "RGBW": ("Red", "Green", "Blue", "White"),
+    "RGB6": ("Red", "Green", "Blue", "White", "Strobe", "Dimmer"),
+    "DimRGB6": ("Dimmer", "Red", "Green", "Blue", "Strobe", "Mode"),
+    "Dimmer": ("Dimmer",),
+    "MovingHead": ("Pan", "Tilt", "Dimmer", "Red", "Green", "Blue")
 }
 
 LIGHT_ROLES = {"Dimmer", "Red", "Green", "Blue", "White", "Amber", "UV", "Red/Purple", "Green/Blue", "White/Orange"}
 
 DEFAULT_DATA = {
-    "fixtures": [
+    "fixtures": (
         {"name": "BeamZ JB90R Star Ball", "type": "BeamZ_JB90R", "start": 1},
         {"name": "Generic RGB Par", "type": "RGB6", "start": 8}
-    ],
+    ),
     "scenes": {
-        "Party Mix": [255, 255, 0, 120, 0, 180, 0, 0, 100, 255, 0, 0, 255] + [0]*499,
-        "Chill Blue": [255, 0, 255, 0, 0, 60, 0, 0, 50, 255, 0, 0, 255] + [0]*499,
-        "All Off": [0]*512
+        "Party Mix": list((255, 255, 0, 120, 0, 180, 0, 0, 100, 255, 0, 0, 255)) + list(bytearray(499)),
+        "Chill Blue": list((255, 0, 255, 0, 0, 60, 0, 0, 50, 255, 0, 0, 255)) + list(bytearray(499)),
+        "All Off": list(bytearray(512))
     }
 }
 def get_cover_rgb(url):
@@ -77,13 +77,13 @@ def post_token(data_dict):
 
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    for folder in [base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"]:
+    for folder in (base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"):
         path = os.path.join(folder, "libusb0.dll")
         if os.path.exists(path): return path
     return None
 
 def get_backends():
-    res = []
+    res = list()
     try:
         b0 = usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()
         if b0: res.append(("b0", b0))
@@ -96,13 +96,13 @@ def get_backends():
 
 class Api:
     def __init__(self):
-        self.dmx, self.master, self.bo = [0]*512, 1.0, False
+        self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
         self.out_ser, self.udmx_dev, self.out_type, self.running = None, None, "none", True
         self.data = self._read_disk_data()
         self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
         self.sp_sync, self.sp_active = bool(self.tok), False
         self.sp_track = "Spotify Ready!" if self.tok else "Click Connect Spotify"
-        self.sp_rgb, self.last_img, self._srv =, "", None
+        self.sp_rgb, self.last_img, self._srv = list((0, 0, 0)), "", None
         threading.Thread(target=self._dmx_loop, daemon=True).start()
         threading.Thread(target=self._spotify_loop, daemon=True).start()
 
@@ -116,7 +116,7 @@ class Api:
         return DEFAULT_DATA
 
     def _get_full_lib(self):
-        lib = dict(BASE_LIB)
+        lib = {k: list(v) for k, v in BASE_LIB.items()}
         lib.update(self.data.get("custom_lib", {}))
         return lib
 
@@ -137,15 +137,15 @@ class Api:
 
     def _apply_rgb_all(self, r, g, b):
         lib = self._get_full_lib()
-        for f in self.data.get("fixtures", []):
-            chs = lib.get(f.get("type"), [])
+        for f in self.data.get("fixtures", list()):
+            chs = list(lib.get(f.get("type"), list()))
             s = int(f.get("start", 1)) - 1
             if f.get("type") == "BeamZ_JB90R" and s + 5 < 512:
                 self.dmx[s] = 255
                 self.dmx[s+1], self.dmx[s+2], self.dmx[s+3] = r, g, b
                 if self.dmx[s+5] == 0: self.dmx[s+5] = 120
             else:
-                for role, val in [("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Dimmer", 255)]:
+                for role, val in (("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Dimmer", 255)):
                     if role in chs and (s + chs.index(role)) < 512:
                         self.dmx[s + chs.index(role)] = val
 
@@ -205,8 +205,8 @@ class Api:
                         if cur and cur.get("is_playing") and cur.get("item"):
                             self.sp_active = True; item = cur["item"]
                             self.sp_track = f"🎵 {item['artists'][0]['name']} - {item['name']}"
-                            imgs = item.get("album", {}).get("images", [])
-                            if imgs and (imgs[0]["url"] != self.last_img or self.sp_rgb == [0, 0, 0]):
+                            imgs = item.get("album", {}).get("images", list())
+                            if imgs and (imgs[0]["url"] != self.last_img or self.sp_rgb == list((0, 0, 0))):
                                 self.last_img = imgs[0]["url"]
                                 self.sp_rgb = list(get_cover_rgb(self.last_img))
                             if self.sp_sync: self._apply_rgb_all(*self.sp_rgb)
@@ -217,7 +217,7 @@ class Api:
             time.sleep(1.2)
 
     def scan_all(self):
-        outs, ins = [], []
+        outs, ins = list(), list()
         try:
             for port in serial.tools.list_ports.comports():
                 outs.append({"id": f"com:{port.device}", "name": f"{port.device} - {port.description}"})
@@ -255,8 +255,8 @@ class Api:
                 except: pass
                 self.udmx_dev, self.out_type = dev, "udmx"
                 return "uDMX Connected!"
-            except Exception as e: return f"uDMX Error: {e}"
-        elif dev_id.startswith("com:"):
+except Exception as e: return f"uDMX Error: {e}"
+elif dev_id.startswith("com:"):
 port = dev_id.split(":", 1)[1]
 try:
 self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
@@ -267,8 +267,8 @@ def set_input(self, dev_id): return "Input ready"
 def _build_frame(self):
 lib = self._get_full_lib()
 scale_map = [True] * 512
-for f in self.data.get("fixtures", []):
-chs = lib.get(f.get("type"), [])
+for f in self.data.get("fixtures", list()):
+chs = list(lib.get(f.get("type"), list()))
 s = int(f.get("start", 1)) - 1
 for o, role in enumerate(chs):
 if s + o < 512 and role not in LIGHT_ROLES:
@@ -283,10 +283,10 @@ if self.out_type == "udmx" and self.udmx_dev:
 last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
 self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=100)
 elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
-self.out_ser.write(bytes([0x7E, 6, 1, 2, 0]) + bytes(frame) + bytes([0xE7]))
+self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
 elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
 self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
-self.out_ser.write(bytes([0] + frame))
+self.out_ser.write(b"\x00" + bytes(frame))
 except: pass
 time.sleep(0.028)
 if name == "main":
