@@ -31,7 +31,7 @@ All source files (app.py, ui.html, and build.py) are included in this repository
 bash
 pip install pywebview pyserial pyusb libusb-package pillow soundcard numpy pyinstaller
 python build.py
-Wees voorzichtig met code.
+
 
 ⚠️ Windows Defender / SmartScreen Notice
 
