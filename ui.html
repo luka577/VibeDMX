@@ -69,6 +69,16 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <main>
 <div id="easy" class="panel active">
 <div class="card row" style="border-color:#1db95455"><button style="background:#1db954;border-color:#1db954;color:#000" onclick="spConn()">🎧 Connect Spotify</button><button id="spSyncBtn" class="blue" onclick="spTog()">🎵 Music Beat Sync: OFF</button><span id="spCol" style="width:22px;height:22px;border-radius:6px;background:#000;border:1px solid #334155;transition:transform 0.08s"></span><span id="spTxt" style="color:#1db954;font-weight:600">Ready</span></div>
+<div class="card row" style="border-color:#38bdf855">
+<button id="tapBtn" class="blue" onpointerdown="tapBpm()">🥁 BPM Touch (Tap)</button>
+<span id="bpmDot" style="width:18px;height:18px;border-radius:50%;background:#1e293b;border:1px solid #38bdf8;transition:transform 0.06s,background 0.06s"></span>
+<strong id="bpmVal" style="color:#38bdf8;min-width:74px">120 BPM</strong>
+<button onclick="adjBpm(-1,1)">-1</button>
+<button onclick="adjBpm(1,1)">+1</button>
+<button onclick="adjBpm(0,0.5)">½x</button>
+<button onclick="adjBpm(0,2)">2x</button>
+<button id="bpmFxBtn" class="fx-btn" onclick="toggleBpmFx()">🔗 Sync FX op BPM: OFF</button>
+</div>
 <div class="card row"><input id="scName" placeholder="Scene name..."><button class="blue" onclick="saveSc()">+ Save Scene</button></div>
 <div id="groupCtrlList"></div>
 <div id="easyList"></div>
@@ -105,6 +115,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <div class="card row" style="margin-top:0">
 <strong>🎯 Doelgroep:</strong>
 <select id="fxTarget" onchange="fxState.target=this.value"><option value="all">Alle Lampen</option></select>
+<button id="bpmFxBtn2" class="fx-btn" onclick="toggleBpmFx()">🥁 Sync op BPM: OFF</button>
 <button class="bo" style="margin-left:auto" onclick="stopAllFx()">⏹ Stop Alle FX</button>
 </div>
 <div class="fx-grid">
@@ -138,6 +149,13 @@ const GELS={"-- Color Gels --":null,"LEE 004 Bastard Amber":new Array(255,148,65
 const ROLES=new Array("Dimmer","Red","Green","Blue","White","Amber","UV","Strobe","Program","Pan","Tilt","Motor","Mode","Gobo","Speed");
 let dmx=new Array(512).fill(0),bo=false,data={fixtures:new Array(),scenes:{},groups:new Array()},booted=false,lock=false,uniBank=0,vClicks=0,vTmr;
 let openGroups=new Set();
+let bpm=120,bpmAnchor=performance.now(),tapTimes=new Array(),bpmFxSync=false,lastVisualBeat=-1;
+function tapBpm(){const now=performance.now();if(tapTimes.length&&now-tapTimes.at(-1)>2000)tapTimes=new Array();tapTimes.push(now);if(tapTimes.length>6)tapTimes.shift();if(tapTimes.length>=2){const span=tapTimes.at(-1)-tapTimes.at(0),avg=span/(tapTimes.length-1);bpm=Math.max(40,Math.min(240,Math.round(60000/avg)));}bpmAnchor=now;lastVisualBeat=-1;updateBpmUi();}
+function adjBpm(d,m){bpm=Math.max(40,Math.min(240,Math.round(bpm*m+d)));updateBpmUi();}
+function toggleBpmFx(){bpmFxSync=!bpmFxSync;updateBpmUi();}
+function updateBpmUi(){if(bpmVal)bpmVal.textContent=bpm+" BPM";new Array("bpmFxBtn","bpmFxBtn2").forEach(id=>{const b=document.getElementById(id);if(b){b.textContent="🥁 Sync op BPM: "+(bpmFxSync?"ON":"OFF");b.classList.toggle("active",bpmFxSync);}});}
+document.addEventListener("keydown",e=>{if(e.code==="KeyB"&&!e.repeat&&document.activeElement.tagName!=="INPUT"){tapBpm();}});
+setInterval(()=>{const beatMs=60000/bpm,pos=(performance.now()-bpmAnchor)/beatMs,bIdx=Math.floor(pos),frac=pos-bIdx;if(bpmDot){if(bIdx!==lastVisualBeat){lastVisualBeat=bIdx;bpmDot.style.background="#38bdf8";bpmDot.style.transform="scale(1.35)";}else if(frac>0.25){bpmDot.style.background="#1e293b";bpmDot.style.transform="scale(1)";}}},25);
 let fxState={target:"all",cType:"off",cSpeed:40,cSpread:60,c1:"#ff0055",c2:"#00ccff",mType:"off",mSpeed:35,mSize:65,mFan:50,bType:"off",bSpeed:45,bSpread:60,t:0};
 const CFX_TYPES=new Array(new Array("off","Off"),new Array("rainbow","🌈 Rainbow Wave"),new Array("chase","⚡ Left-Right Chase"),new Array("center","💥 Center-Out"),new Array("swap","🔁 2-Color Swap"),new Array("sparkle","✨ Strobe Sparkle"));
 const MFX_TYPES=new Array(new Array("off","Off"),new Array("circle","⭕ Circle"),new Array("fig8","♾️ Figure 8"),new Array("pan","↔️ Pan Sweep"),new Array("tilt","↕️ Tilt Wave"),new Array("random","🎲 Random / Motor"));
