@@ -222,7 +222,7 @@ function renderSc(){scGrid.replaceChildren(...Object.keys(data.scenes).map(n=>{c
 function renderPatch(){const lib=getLib();libType.replaceChildren(...Object.entries(lib).map(entry=>new Option(entry.at(0)+" ("+entry.at(1).length+" ch)",entry.at(0))));patchList.replaceChildren(...data.fixtures.map((f,i)=>{const c=mk("div","card row"),b=mk("button","","Delete");b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=()=>delFix(i);c.append(mk("strong","",f.name+" ("+f.type+") — CH "+f.start),b);return c;}));}
 function render(){renderGroups();renderStage();renderFxTargets();renderEasy();renderSc();renderPatch();renderCatalog();}
 async function checkForUpdates(){if(!api()||!api().check_update)return;const r=await api().check_update();if(r&&r.update){updTxt.textContent="🚀 Nieuwe update beschikbaar op GitHub: "+r.latest+" (jij hebt "+r.current+")";updBar.style.display="flex";}}
-async function runUpdate(){if(!api()||!api().perform_update)return;updYes.disabled=true;updYes.textContent="⏳ Bezig met updaten...";const res=await api().perform_update();updTxt.textContent=res;}
+async function runUpdate(){if(!api()||!api().perform_update)return;updYes.disabled=true;updYes.textContent="Bezig met updaten...";const res=await api().perform_update();updTxt.textContent=res;}
 </script>
 </body>
 </html>
