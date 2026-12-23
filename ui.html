@@ -80,6 +80,16 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <button id="bpmFxBtn" class="fx-btn" onclick="toggleBpmFx()">🔗 Sync FX op BPM: OFF</button>
 </div>
 <div class="card row"><input id="scName" placeholder="Scene name..."><button class="blue" onclick="saveSc()">+ Save Scene</button></div>
+<div class="card row" style="border-color:#38bdf855">
+<button id="tapBtn" class="blue" onpointerdown="tapBpm()">🥁 BPM Touch (Tap)</button>
+<span class="bpm-dot" style="width:18px;height:18px;border-radius:50%;background:#1e293b;border:1px solid #38bdf8;transition:transform 0.06s,background 0.06s"></span>
+<strong class="bpm-val" style="color:#38bdf8;min-width:74px">120 BPM</strong>
+<button onclick="adjBpm(-1,1)">-1</button>
+<button onclick="adjBpm(1,1)">+1</button>
+<button onclick="adjBpm(0,0.5)">½x</button>
+<button onclick="adjBpm(0,2)">2x</button>
+<button class="fx-btn bpm-sync-btn" onclick="toggleBpmFx()">🥁 Sync FX op BPM: OFF</button>
+</div>
 <div id="groupCtrlList"></div>
 <div id="easyList"></div>
 </div>
@@ -117,6 +127,16 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <select id="fxTarget" onchange="fxState.target=this.value"><option value="all">Alle Lampen</option></select>
 <button id="bpmFxBtn2" class="fx-btn" onclick="toggleBpmFx()">🥁 Sync op BPM: OFF</button>
 <button class="bo" style="margin-left:auto" onclick="stopAllFx()">⏹ Stop Alle FX</button>
+</div>
+<div class="card row" style="border-color:#38bdf855">
+<button class="blue" onpointerdown="tapBpm()">🥁 BPM Touch (Tap)</button>
+<span class="bpm-dot" style="width:18px;height:18px;border-radius:50%;background:#1e293b;border:1px solid #38bdf8;transition:transform 0.06s,background 0.06s"></span>
+<strong class="bpm-val" style="color:#38bdf8;min-width:74px">120 BPM</strong>
+<button onclick="adjBpm(-1,1)">-1</button>
+<button onclick="adjBpm(1,1)">+1</button>
+<button onclick="adjBpm(0,0.5)">½x</button>
+<button onclick="adjBpm(0,2)">2x</button>
+<button class="fx-btn bpm-sync-btn" onclick="toggleBpmFx()">🥁 Sync FX op BPM: OFF</button>
 </div>
 <div class="fx-grid">
 <div class="card" style="border-color:#0284c788">
