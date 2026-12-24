@@ -229,6 +229,7 @@ function checkForUpdates(){if(!api()||!api().check_update)return;api().check_upd
 function runUpdate(){if(!api()||!api().perform_update)return;var b=document.getElementById("updYes");b.disabled=true;b.textContent="Bezig met updaten...";api().perform_update().then(function(res){document.getElementById("updTxt").textContent=res;});}
 buildDesk();buildBuilder();render();
 var tmr=setInterval(function(){if(api()&&!booted){booted=true;clearInterval(tmr);api().load_data().then(function(raw){data=typeof raw==="string"?JSON.parse(raw):(raw||{});if(!Array.isArray(data.fixtures))data.fixtures=new Array();if(!data.scenes)data.scenes={};if(!data.custom_lib)data.custom_lib={};if(!Array.isArray(data.groups))data.groups=new Array();render();getPorts();checkForUpdates();});}},250);
+setInterval(function(){if(api()&&booted)api().update_dmx(dmx);},4500);
 </script>
 </body>
 </html>
