@@ -1,4 +1,4 @@
-APP_VERSION = "v3.3.0"
+APP_VERSION = "v4.1.0"
 import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -55,7 +55,10 @@ BASE_LIB = {
     "RGB": ("Red", "Green", "Blue")
 }
 
-LIGHT_ROLES = {"Dimmer", "Red", "Green", "Blue", "White", "Amber", "UV", "Red/Purple", "Green/Blue", "White/Orange"}
+LIGHT_ROLES = {"Lime", "Indigo", "Dimmer", "Red", "Green", "Blue", "White", "Amber", "UV", "Red/Purple", "Green/Blue", "White/Orange"}
+
+# Blijven staan bij BLACKOUT, anders zwaait een moving head naar zijn nulstand
+HOLD_ROLES = {"Pan", "Tilt", "Pan Fine", "Tilt Fine", "Speed", "Gobo", "Color", "Zoom", "Focus", "Iris", "Prism"}
 
 DEFAULT_DATA = {
     "fixtures": (
@@ -123,6 +126,8 @@ class Api:
         self.active_id, self.want_id, self.want_proto = "", "", "opendmx"
         self.usb_status = "Scanning..."
         self.usb_lock = threading.Lock()
+        self._file_lock = threading.Lock()
+        self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
         self.data = self._read_disk_data()
         self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
         self.beat_sync = False
@@ -141,13 +146,33 @@ class Api:
         if os.path.exists(PROJ):
             try:
                 with open(PROJ, "r") as f: d = json.load(f)
-                if d.get("fixtures"):
+                if isinstance(d, dict) and isinstance(d.get("fixtures"), list):
                     for fx in d.get("fixtures", ()):
-                        if fx.get("type") in ("RGBDim", "RGB"): fx.__setitem__("type", "DimRGB")
+                        if fx.get("type") == "RGBDim": fx.__setitem__("type", "DimRGB")
                     return d
             except: pass
-        with open(PROJ, "w") as f: json.dump(DEFAULT_DATA, f)
+            # Onleesbaar bestand nooit overschrijven: eerst apart bewaren
+            try: os.replace(PROJ, PROJ + time.strftime(".kapot_%Y%m%d_%H%M%S"))
+            except: return DEFAULT_DATA
+        self._write_disk_data(DEFAULT_DATA)
         return DEFAULT_DATA
+
+    def _write_disk_data(self, data):
+        # Eerst volledig naar een tijdelijk bestand, dan pas omwisselen
+        with self._file_lock:
+            tmp = PROJ + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.data if data is None else data, f)
+                f.flush()
+                os.fsync(f.fileno())
+            # Een virusscanner kan het bestand heel even vasthouden: dan opnieuw proberen
+            for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 0):
+                try:
+                    os.replace(tmp, PROJ)
+                    return
+                except OSError:
+                    if not wait: raise
+                    time.sleep(wait)
 
     def _get_full_lib(self):
         lib = {k: list(v) for k, v in BASE_LIB.items()}
@@ -158,16 +183,23 @@ class Api:
         self.master = max(0.0, min(1.0, float(pct) / 100.0))
         self.bo = bool(blackout)
 
-    def update_dmx(self, vals):
-        for i, v in enumerate(itertools.islice(vals, 512)): self._set_ch(i, v)
+    def update_dmx(self, vals, seq=0):
+        # Elke aanroep heeft een eigen thread: een ouder beeld mag een nieuwer nooit overschrijven
+        with self._dmx_lock:
+            if seq and self._last_seq - 60000 < seq < self._last_seq: return
+            if seq: self._last_seq = seq
+            for i, v in enumerate(itertools.islice(vals, 512)): self._set_ch(i, v)
 
     def load_data(self):
         self.data = self._read_disk_data()
         return self.data
 
-    def save_data(self, data):
-        self.data = data
-        with open(PROJ, "w") as f: json.dump(data, f)
+    def save_data(self, data, seq=0):
+        with self._dmx_lock:
+            if seq and self._save_seq - 60000 < seq < self._save_seq: return
+            self._save_seq = seq or self._save_seq
+            self.data = data
+        self._write_disk_data(None)
 
     def spotify_connect(self):
         verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
@@ -226,7 +258,8 @@ class Api:
                 self._set_ch(s + 5, 220 if is_hit else 90)
             else:
                 for role, val in (("Dimmer", dim_val), ("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0)):
-                    if role in chs: self._set_ch(s + chs.index(role), val)
+                    for i, c in enumerate(chs):
+                        if c == role: self._set_ch(s + i, val)
 
     def _spotify_and_media_loop(self):
         from operator import itemgetter
@@ -422,13 +455,28 @@ class Api:
     def _build_frame(self):
         lib = self._get_full_lib()
         scale_map = list((True,) * 512)
+        hold = set()
         for f in self.data.get("fixtures", ()):
             chs = list(lib.get(f.get("type"), ()))
             s = int(f.get("start", 1)) - 1
             for o, role in enumerate(chs):
                 if s + o < 512 and role not in LIGHT_ROLES: scale_map.__setitem__(s + o, False)
+                if role in HOLD_ROLES: hold.add(s + o)
         mult = 0.0 if self.bo else self.master
-        return list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo else v) for i, v in enumerate(self.dmx))
+        out = list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo and i not in hold else v) for i, v in enumerate(self.dmx))
+        # Vertaal naar de waarden die deze lamp echt gebruikt (dimmerbereik, open/strobe)
+        info = self.data.get("lib_info") or {}
+        for f in self.data.get("fixtures", ()):
+            x = info.get(f.get("type"))
+            if not x: continue
+            s = int(f.get("start", 1)) - 1
+            for k, (lo, hi) in (x.get("m") or {}).items():
+                c = s + int(k)
+                if c < 512: out[c] = 0 if out[c] == 0 else int(round(lo + (hi - lo) * out[c] / 255.0))
+            for k, (op, lo, hi) in (x.get("s") or {}).items():
+                c = s + int(k)
+                if c < 512: out[c] = op if self.dmx[c] == 0 or self.bo else int(round(lo + (hi - lo) * (self.dmx[c] - 1) / 254.0))
+        return out
 
     def _dmx_loop(self):
         fails = 0
@@ -479,7 +527,7 @@ class Api:
                 exe_path = sys.executable
                 folder = os.path.dirname(exe_path)
                 new_exe = os.path.join(folder, "VibeDMX_update.exe")
-                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe/luka577/VibeDMX/raw/main/VibeDMX.exe"
+                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe"
                 urllib.request.urlretrieve(dl_url, new_exe)
                 bat_path = os.path.join(folder, "do_update.bat")
                 bat_code = (
