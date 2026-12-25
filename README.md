@@ -16,6 +16,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Live FX:** color, movement and beam effects, optionally synced to the BPM.
 - **Music sync:** beat detection from your PC audio and colors from Spotify album art.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
+- **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list.
 
 ![Show builder with timeline](docs/show-builder.png)
 

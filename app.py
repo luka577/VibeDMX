@@ -1,4 +1,4 @@
-APP_VERSION = "v4.9.0"
+APP_VERSION = "v4.10.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
