@@ -1,5 +1,5 @@
-APP_VERSION = "v4.1.0"
-import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.parse, webview, serial
+APP_VERSION = "v4.1.1"
+import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -37,6 +37,22 @@ DATA_DIR = os.path.join(os.getenv("APPDATA") or os.getcwd(), "VibeDMX")
 os.makedirs(DATA_DIR, exist_ok=True)
 PROJ = os.path.join(DATA_DIR, "vibedmx_data.json")
 TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
+
+LOG_FILE = os.path.join(DATA_DIR, "vibedmx.log")
+_log_seen, _log_lock = {}, threading.Lock()
+
+def log(msg):
+    """Kort logboek voor storingen; dezelfde melding hooguit eens per 30 seconden."""
+    now = time.time()
+    with _log_lock:
+        if now - _log_seen.get(msg, 0) < 30: return
+        _log_seen[msg] = now
+        try:
+            if os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 200000: os.replace(LOG_FILE, LOG_FILE + ".1")
+            with open(LOG_FILE, "a", encoding="utf-8") as f: f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+        except Exception: pass
+
+UDMX_IDS = {(0x16C0, 0x05DC), (0x03EB, 0x8888)}
 
 p = chr(46)
 CID = "eb8ebea8c87a411d85c811c0b9588315"
@@ -97,9 +113,54 @@ def post_token(data_dict):
     body = urllib.parse.urlencode(data_dict).encode("utf-8")
     req = urllib.request.Request(TOKEN_URL, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
     res = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
-    res.__setitem__("expires_at", time.time() + res.get("expires_in", 3600) - 60)
+    # Spotify stuurt niet altijd een nieuwe refresh_token mee: dan blijft de oude geldig
+    if not res.get("refresh_token") and data_dict.get("refresh_token"): res["refresh_token"] = data_dict["refresh_token"]
+    res["expires_at"] = time.time() + res.get("expires_in", 3600) - 60
     with open(TOK_FILE, "w") as f: json.dump(res, f)
     return res
+
+def song_palette(song):
+    """Drie vaste, felle kleuren per liedje, voor als er geen albumhoes is."""
+    h = hashlib.md5(song.encode("utf-8")).digest()
+    def hue(d):
+        d = d % 360
+        x = int(255 * (1 - abs((d / 60.0) % 2 - 1)))
+        return ((255, x, 0), (x, 255, 0), (0, 255, x), (0, x, 255), (x, 0, 255), (255, 0, x))[int(d // 60)]
+    base = (h[0] * 256 + h[1]) % 360
+    return [hue(base), hue(base + 100 + h[2] % 40), hue(base + 220 + h[3] % 40)]
+
+def spotify_window():
+    """Leest het liedje uit de titel van de Spotify-app op deze pc. Geeft (gevonden, speelt, liedje)."""
+    from ctypes import wintypes as w
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    CB = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    u.EnumWindows.argtypes = (CB, w.LPARAM)
+    u.GetWindowTextW.argtypes = (w.HWND, w.LPWSTR, ctypes.c_int)
+    u.GetWindowThreadProcessId.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
+    k.OpenProcess.argtypes, k.OpenProcess.restype = (w.DWORD, w.BOOL, w.DWORD), w.HANDLE
+    k.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
+    k.CloseHandle.argtypes = (w.HANDLE,)
+    names, titles = {}, []
+    def visit(hwnd, _):
+        buf = ctypes.create_unicode_buffer(300)
+        if not u.GetWindowTextW(hwnd, buf, 300): return True
+        t = buf.value.strip()
+        if " - " not in t and not t.startswith("Spotify"): return True
+        pid = w.DWORD(0)
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value not in names:
+            names[pid.value] = ""
+            h = k.OpenProcess(0x1000, False, pid.value)
+            if h:
+                path, n = ctypes.create_unicode_buffer(520), w.DWORD(520)
+                if k.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(n)): names[pid.value] = os.path.basename(path.value.replace("\\", "/")).lower()
+                k.CloseHandle(h)
+        if names[pid.value] == "spotify.exe": titles.append(t)
+        return True
+    u.EnumWindows(CB(visit), 0)
+    song = next((t for t in titles if " - " in t), "")
+    return bool(titles), bool(song), song
+
 def find_libusb0(name=None):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     for folder in (base, DATA_DIR, r"C:\Windows\System32", r"C:\Windows\SysWOW64"):
@@ -129,18 +190,38 @@ class Api:
         self._file_lock = threading.Lock()
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
         self.data = self._read_disk_data()
-        self.tok = json.load(open(TOK_FILE)) if os.path.exists(TOK_FILE) else None
+        self.tok = self._read_token()
         self.beat_sync = False
         self.track_title = "Spotify Linked! Play a song..." if self.tok else "Click Connect Spotify or play music..."
         self.palette = list(((255, 0, 100), (0, 200, 255), (150, 0, 255)))
         self.cur_rgb = list((0, 200, 255))
         self.beat_level, self._col_idx, self._last_song, self._srv = 0.0, 0, "", None
-        threading.Thread(target=self._dmx_loop, daemon=True).start()
+        self._last_frame, self._retry_at, self._loop_at, self._sent_at, self._gen = None, 0.0, time.time(), 0.0, 0
+        self._api_next, self._api_msg = 0.0, ""
+        log(f"VibeDMX {APP_VERSION} gestart")
+        threading.Thread(target=self._dmx_loop, args=(0,), daemon=True).start()
+        threading.Thread(target=self._watchdog, daemon=True).start()
         threading.Thread(target=self._spotify_and_media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
 
     def _set_ch(self, ch, val):
-        if 0 <= ch < 512: self.dmx.__setitem__(ch, max(0, min(255, int(val))))
+        if 0 <= ch < 512:
+            try: self.dmx[ch] = max(0, min(255, int(val)))
+            except (TypeError, ValueError, OverflowError): self.dmx[ch] = 0
+
+    @staticmethod
+    def _read_token():
+        try:
+            with open(TOK_FILE) as f: t = json.load(f)
+            return t if isinstance(t, dict) else None
+        except Exception: return None
+
+    def _patched(self):
+        """Alle lampen met een geldig adres, als (lamp, eerste kanaal vanaf 0)."""
+        for f in list(self.data.get("fixtures") or ()):
+            try: s = int(f.get("start")) - 1
+            except Exception: log(f"Lamp met ongeldig adres overgeslagen: {f}"); continue
+            if 0 <= s < 512: yield f, s
 
     def _read_disk_data(self):
         if os.path.exists(PROJ):
@@ -176,7 +257,7 @@ class Api:
 
     def _get_full_lib(self):
         lib = {k: list(v) for k, v in BASE_LIB.items()}
-        lib.update(self.data.get("custom_lib", {}))
+        lib.update(self.data.get("custom_lib") or {})
         return lib
 
     def set_master(self, pct, blackout):
@@ -243,13 +324,12 @@ class Api:
         return self.beat_sync
 
     def get_sync_state(self):
-        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": list(self.dmx), "usb": self.usb_status, "active_id": self.active_id}
+        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": list(self.dmx), "usb": self._status(), "active_id": self.active_id}
 
     def _apply_beat_frame(self, r, g, b, dim_val, is_hit):
         lib = self._get_full_lib()
-        for f in self.data.get("fixtures", ()):
-            chs = list(lib.get(f.get("type"), ()))
-            s = int(f.get("start", 1)) - 1
+        for f, s in self._patched():
+            chs = list(lib.get(f.get("type")) or ())
             if f.get("type") == "BeamZ_JB90R":
                 self._set_ch(s, dim_val)
                 self._set_ch(s + 1, r if r > 80 else 0)
@@ -261,67 +341,126 @@ class Api:
                     for i, c in enumerate(chs):
                         if c == role: self._set_ch(s + i, val)
 
+    def _api_current(self):
+        """Vraagt Spotify wat er speelt. Geeft (speelt, liedje, albumhoes-url, resterende seconden) of None."""
+        now = time.time()
+        if not self.tok or now < self._api_next: return None
+        self._api_next, self._api_msg = now + 10, ""
+        try:
+            if now > self.tok.get("expires_at", 0) and self.tok.get("refresh_token"):
+                self.tok = post_token({"client_id": CID, "grant_type": "refresh_token", "refresh_token": self.tok["refresh_token"]})
+            req = urllib.request.Request(PLAYER_URL, headers={"Authorization": "Bearer " + self.tok.get("access_token", "")})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                cur = json.loads(resp.read().decode("utf-8")) if resp.status == 200 else None
+        except urllib.error.HTTPError as e:
+            log(f"Spotify antwoordt met fout {e.code}")
+            if e.code == 429:
+                try: wait = max(5, int(e.headers.get("Retry-After") or 30))
+                except ValueError: wait = 30
+                self._api_next = now + wait
+                self._api_msg = f"Spotify vraagt {max(1, round(wait / 60))} min pauze. Open de Spotify-app op deze pc, dan werkt het wel"
+            elif e.code == 401: self.tok["expires_at"], self._api_next = 0, now + 3
+            elif e.code == 403:
+                self._api_next = now + 600
+                self._api_msg = "Dit account mag niet via de Spotify-koppeling. Open de Spotify-app op deze pc, dan werkt het wel"
+            elif e.code == 400:
+                self.tok, self._api_msg = None, "Spotify-login verlopen: klik op Connect Spotify"
+                try: os.remove(TOK_FILE)
+                except OSError: pass
+            else: self._api_next = now + 30
+            return None
+        except Exception as e:
+            log(f"Spotify niet bereikbaar: {type(e).__name__}")
+            self._api_next = now + 20
+            return None
+        item = (cur or {}).get("item") or {}
+        if not item:
+            self._api_next = now + 30
+            return False, "", "", 0
+        song = f"{next(iter(item.get('artists') or ()), {}).get('name', '')} - {item.get('name', '')}".strip(" -")
+        art = next(iter((item.get("album") or {}).get("images") or ()), {}).get("url", "")
+        left = max(0, (item.get("duration_ms") or 0) - (cur.get("progress_ms") or 0)) / 1000.0
+        self._api_next = now + (min(15, left + 1.5) if cur.get("is_playing") else 30)
+        return bool(cur.get("is_playing")), song, art, left
+
+    def _set_palette(self, pal):
+        self.palette, self._col_idx = pal, 0
+        self.cur_rgb = list(pal[0])
+        if self.beat_sync: self._apply_beat_frame(*self.cur_rgb, 255, True)
+
+    def _show_song(self, playing, song):
+        self.track_title = ("🎵 " if playing else "⏸ ") + song + ("" if self.beat_sync else " (Klik Music Beat Sync: ON!)")
+
+    def _art_palette(self, url):
+        try: return extract_palette(urllib.request.urlopen(url, timeout=5).read())
+        except Exception as e: log(f"Albumhoes niet geladen: {type(e).__name__}"); return None
+
+    async def _media_song(self, want_art):
+        """Windows-mediabediening: werkt ook voor Spotify in de browser."""
+        mgr = await MediaManager.request_async()
+        sess = next((s for s in mgr.get_sessions() if "spotify" in (s.source_app_user_model_id or "").lower()), None) or mgr.get_current_session()
+        if not sess: return None
+        info, pb = await sess.try_get_media_properties_async(), sess.get_playback_info()
+        song = f"{info.artist} - {info.title}".strip(" -")
+        if not song: return None
+        art = None
+        if want_art(song) and info.thumbnail:
+            stream = await info.thumbnail.open_read_async()
+            reader = DataReader(stream)
+            await reader.load_async(stream.size)
+            art = bytearray(stream.size)
+            reader.read_bytes(art)
+        return (pb.playback_status == 4) if pb else True, song, bytes(art) if art else None
+
     def _spotify_and_media_loop(self):
-        from operator import itemgetter
+        # Volgorde: 1) Spotify-app op deze pc, 2) Windows-media, 3) Spotify via internet.
+        # Internet is de laatste keus: Spotify telt en begrenst die aanvragen voor alle gebruikers samen.
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        media_fail, last, art_at, art_tries = 0, "", 0.0, 0
         while self.running:
-            got_sp = False
-            if self.tok:
-                try:
-                    if time.time() > self.tok.get("expires_at", 0) and self.tok.get("refresh_token"):
-                        self.tok = post_token({"client_id": CID, "grant_type": "refresh_token", "refresh_token": self.tok.get("refresh_token")})
-                    req = urllib.request.Request(PLAYER_URL, headers={"Authorization": "Bearer " + self.tok.get("access_token", "")})
-                    resp = urllib.request.urlopen(req, timeout=5)
-                    if resp.status == 204:
-                        self.track_title = "⏸ Nothing playing on Spotify"; got_sp = True
-                    else:
-                        cur = json.loads(resp.read().decode("utf-8"))
-                        item = cur.get("item") if cur else None
-                        if item:
-                            got_sp = True
-                            artist = next(iter(item.get("artists", ())), {}).get("name", "")
-                            song = f"{artist} - {item.get('name', '')}".strip(" -")
-                            hint = "" if self.beat_sync else " (Klik Music Beat Sync: ON!)"
-                            self.track_title = ("🎵 " if cur.get("is_playing") else "⏸ ") + song + hint
-                            img_url = next(iter(item.get("album", {}).get("images", ())), {}).get("url", "")
-                            if song != self._last_song and img_url:
-                                self._last_song = song
-                                raw = urllib.request.urlopen(img_url, timeout=5).read()
-                                self.palette = extract_palette(raw)
-                                self.cur_rgb = list(itemgetter(0)(self.palette))
-                                if self.beat_sync:
-                                    r, g, b = self.cur_rgb
-                                    self._apply_beat_frame(r, g, b, 255, True)
-                except: pass
-            if not got_sp and HAS_MEDIA:
-                try:
-                    async def poll():
-                        mgr = await MediaManager.request_async()
-                        sess = mgr.get_current_session()
-                        if not sess: return
-                        info = await sess.try_get_media_properties_async()
-                        pb = sess.get_playback_info()
-                        playing = (pb.playback_status == 4) if pb else True
-                        song = f"{info.artist} - {info.title}".strip(" -")
-                        if not song: return
-                        hint = "" if self.beat_sync else " (Klik Music Beat Sync: ON!)"
-                        self.track_title = ("🎵 " if playing else "⏸ ") + song + hint
-                        if song != self._last_song and info.thumbnail:
-                            self._last_song = song
-                            stream = await info.thumbnail.open_read_async()
-                            reader = DataReader(stream)
-                            await reader.load_async(stream.size)
-                            buf = bytearray(stream.size)
-                            reader.read_bytes(buf)
-                            self.palette = extract_palette(bytes(buf))
-                            self.cur_rgb = list(itemgetter(0)(self.palette))
-                            if self.beat_sync:
-                                r, g, b = self.cur_rgb
-                                self._apply_beat_frame(r, g, b, 255, True)
-                    loop.run_until_complete(poll())
-                except: pass
-            time.sleep(1.5)
+            try:
+                now, found, playing, song, art = time.time(), False, False, "", None
+                try: found, playing, song = spotify_window()
+                except Exception as e: log(f"Spotify-venster niet leesbaar: {type(e).__name__}")
+                if not song and HAS_MEDIA and media_fail < 3:
+                    try:
+                        m = loop.run_until_complete(asyncio.wait_for(self._media_song(lambda s: s != last), 4))
+                        media_fail = 0
+                        if m: found = True; playing, song, art = m
+                    except Exception as e:
+                        media_fail += 1; log(f"Windows-media niet beschikbaar: {type(e).__name__}: {e}")
+                if song:
+                    self._show_song(playing, song)
+                    if song != last:
+                        last = song
+                        self._set_palette(extract_palette(art) if art else song_palette(song))
+                        art_at, art_tries = (0.0, 0) if art else (now + 2, 2)
+                    elif art_tries and now >= art_at and self.tok:
+                        # Een keer per liedje de albumhoes ophalen voor de kleuren
+                        art_tries -= 1; art_at = now + 6
+                        if now >= self._api_next or self._api_next - now <= 30 and not self._api_msg:
+                            self._api_next = 0
+                            r = self._api_current()
+                            if r and r[1].split(" - ", 1)[-1].lower() == song.split(" - ", 1)[-1].lower() and r[2]:
+                                pal = self._art_palette(r[2])
+                                if pal: self._set_palette(pal)
+                                art_tries = 0
+                elif found: self.track_title = "⏸ Spotify staat op pauze"
+                elif self.tok:
+                    r = self._api_current()
+                    if r:
+                        playing, song, url, _ = r
+                        if song:
+                            self._show_song(playing, song)
+                            if song != last:
+                                last = song
+                                self._set_palette((self._art_palette(url) if url else None) or song_palette(song))
+                        else: self.track_title = "⏸ Er speelt niets op Spotify"
+                    elif self._api_msg: self.track_title = self._api_msg
+                elif self._api_msg: self.track_title = self._api_msg
+            except Exception as e: log(f"Muziekherkenning: {type(e).__name__}: {e}")
+            time.sleep(1.0)
 
     def _beat_loop(self):
         import math
@@ -332,13 +471,14 @@ class Api:
                 if sep == "": return np.frombuffer(s, dtype=dtype, count=count)
                 return orig_fs(s, dtype=dtype, count=count, sep=sep)
             np.fromstring = safe_fs
-        avg, hit = 0.002, 0.0
+        avg, hit, audio_at = 0.002, 0.0, 0.0
         while self.running:
             if not self.beat_sync:
                 self.beat_level = 0.0; time.sleep(0.1); continue
             used_audio = False
-            if HAS_AUDIO:
+            if HAS_AUDIO and time.time() >= audio_at:
                 try:
+                    quiet = time.time()
                     spk = sc.default_speaker()
                     mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
                     with mic.recorder(samplerate=44100, channels=1, blocksize=1024) as rec:
@@ -347,7 +487,7 @@ class Api:
                             rms = float(np.sqrt(np.mean(np.square(data))))
                             now = time.time()
                             if rms > 0.0004:
-                                used_audio = True
+                                used_audio, quiet = True, now
                                 fft = np.abs(np.fft.rfft(data))
                                 bass = float(np.mean(fft.take(range(1, 14))))
                                 avg = avg * 0.88 + bass * 0.12
@@ -362,6 +502,8 @@ class Api:
                                 r, g, b = self.cur_rgb
                                 self._apply_beat_frame(r, g, b, dim, is_hit)
                             else:
+                                # Lang stil: opnieuw openen, misschien is er een andere luidspreker gekozen
+                                if now - quiet > 8: break
                                 is_hit = (now - hit) > 0.48
                                 if is_hit:
                                     hit = now
@@ -372,7 +514,9 @@ class Api:
                                 self.beat_level = dim / 255.0
                                 r, g, b = self.cur_rgb
                                 self._apply_beat_frame(r, g, b, dim, is_hit)
-                except: pass
+                except Exception as e:
+                    audio_at = time.time() + 2
+                    log(f"Geluid meten onderbroken: {type(e).__name__}: {e}")
             if not used_audio and self.beat_sync:
                 now = time.time()
                 is_hit = (now - hit) > 0.48
@@ -397,19 +541,19 @@ class Api:
         if self.active_id.startswith("udmx:"):
             outs.append({"id": self.active_id, "name": "uDMX USB (Connected)"})
         elif HAS_USB:
-            with self.usb_lock:
-                seen = set()
-                for bname, be in get_backends():
-                    try:
-                        for d in usb.core.find(find_all=True, backend=be):
-                            key = (d.idVendor, d.idProduct)
-                            if key in seen: continue
-                            if key == (0x16C0, 0x05DC) or bname == "b0":
-                                seen.add(key)
-                                dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
-                                outs.append({"id": dev_id, "name": f"uDMX USB ({d.idVendor:04X}:{d.idProduct:04X})"})
-                                if not self.want_id: self.want_id = dev_id
-                    except: pass
+            # Zonder slot zoeken: anders ligt de DMX-uitvoer stil zolang Windows alle USB-apparaten afgaat
+            seen = set()
+            for bname, be in get_backends():
+                try:
+                    for d in usb.core.find(find_all=True, backend=be):
+                        key = (d.idVendor, d.idProduct)
+                        if key in seen: continue
+                        if key in UDMX_IDS or bname == "b0":
+                            seen.add(key)
+                            dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
+                            outs.append({"id": dev_id, "name": f"uDMX USB ({d.idVendor:04X}:{d.idProduct:04X})"})
+                            if not self.want_id and key in UDMX_IDS: self.want_id = dev_id
+                except Exception as e: log(f"USB zoeken: {type(e).__name__}: {e}")
         return {"outs": outs, "ins": ins, "active": self.active_id, "status": self.usb_status}
 
     def _close_handles(self):
@@ -432,22 +576,31 @@ class Api:
                 be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
                 dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
                 if not dev: self.usb_status = "uDMX disconnected (waiting...)"; return
-                try: dev.set_configuration()
-                except: pass
+                # Alleen instellen als dat nog niet gebeurd is: het zet de interface anders telkens terug
+                try: dev.get_active_configuration()
+                except Exception:
+                    try: dev.set_configuration()
+                    except Exception: pass
                 self.udmx_dev, self.out_type, self.active_id = dev, "udmx", dev_id
                 self.usb_status = "uDMX Locked & Stable"
             except Exception as e: self.usb_status = f"USB Err: {e}"
         elif dev_id.startswith("com:"):
             _, _, port = dev_id.partition(":")
             try:
-                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1)
+                self.out_ser = serial.Serial(port, baudrate=250000, bytesize=8, parity='N', stopbits=2, timeout=0.1, write_timeout=1)
+                try: self.out_ser.rts = False
+                except Exception: pass
                 self.out_type, self.active_id = proto, dev_id
                 self.usb_status = f"Connected: {port}"
             except Exception as e: self.usb_status = f"COM Err: {e}"
 
     def set_output(self, dev_id, proto):
         self.want_id, self.want_proto = dev_id or "", proto or "opendmx"
-        with self.usb_lock: self._open_device(self.want_id, self.want_proto)
+        lock = self.usb_lock
+        if not lock.acquire(timeout=3): return "USB is bezig, een moment..."
+        try: self._open_device(self.want_id, self.want_proto)
+        finally: lock.release()
+        log(f"Gekozen uitgang {self.want_id or 'geen'} ({self.want_proto}): {self.usb_status}")
         return self.usb_status
 
     def set_input(self, dev_id): return "Input ready"
@@ -456,9 +609,8 @@ class Api:
         lib = self._get_full_lib()
         scale_map = list((True,) * 512)
         hold = set()
-        for f in self.data.get("fixtures", ()):
-            chs = list(lib.get(f.get("type"), ()))
-            s = int(f.get("start", 1)) - 1
+        for f, s in self._patched():
+            chs = list(lib.get(f.get("type")) or ())
             for o, role in enumerate(chs):
                 if s + o < 512 and role not in LIGHT_ROLES: scale_map.__setitem__(s + o, False)
                 if role in HOLD_ROLES: hold.add(s + o)
@@ -466,10 +618,9 @@ class Api:
         out = list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo and i not in hold else v) for i, v in enumerate(self.dmx))
         # Vertaal naar de waarden die deze lamp echt gebruikt (dimmerbereik, open/strobe)
         info = self.data.get("lib_info") or {}
-        for f in self.data.get("fixtures", ()):
+        for f, s in self._patched():
             x = info.get(f.get("type"))
             if not x: continue
-            s = int(f.get("start", 1)) - 1
             for k, (lo, hi) in (x.get("m") or {}).items():
                 c = s + int(k)
                 if c < 512: out[c] = 0 if out[c] == 0 else int(round(lo + (hi - lo) * out[c] / 255.0))
@@ -478,33 +629,68 @@ class Api:
                 if c < 512: out[c] = op if self.dmx[c] == 0 or self.bo else int(round(lo + (hi - lo) * (self.dmx[c] - 1) / 254.0))
         return out
 
-    def _dmx_loop(self):
-        fails = 0
-        while self.running:
-            with self.usb_lock:
-                if self.want_id and self.out_type == "none": self._open_device(self.want_id, self.want_proto)
-                if self.out_type != "none":
-                    frame = self._build_frame()
-                    try:
-                        if self.out_type == "udmx" and self.udmx_dev:
-                            last_ch = next((i + 1 for i in range(511, 31, -1) if frame.__getitem__(i) > 0), 32)
-                            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(itertools.islice(frame, last_ch)), timeout=300)
-                            fails = 0
-                        elif self.out_type == "enttec_pro" and self.out_ser and self.out_ser.is_open:
-                            self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
-                            fails = 0
-                        elif self.out_type == "opendmx" and self.out_ser and self.out_ser.is_open:
-                            self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
-                            self.out_ser.write(b"\x00" + bytes(frame))
-                            fails = 0
-                    except:
-                        fails += 1
-                        if fails >= 4:
-                            self._close_handles()
-                            self.usb_status = "USB interrupted - auto-reconnecting..."
-                            fails = 0
-            time.sleep(0.05)
+    def _send(self, frame):
+        if self.out_type == "udmx":
+            last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
+            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=500)
+        elif self.out_type == "enttec_pro":
+            self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
+            # Wat de interface terugstuurt lezen we niet: weggooien, anders loopt de buffer vol
+            self.out_ser.reset_input_buffer()
+        else:
+            self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
+            self.out_ser.write(b"\x00" + bytes(frame))
 
+    def _dmx_loop(self, gen):
+        fails, first = 0, 0.0
+        while self.running and gen == self._gen:
+            try:
+                with self.usb_lock:
+                    if self.want_id and self.out_type == "none" and time.time() >= self._retry_at:
+                        self._retry_at = time.time() + 1
+                        self._open_device(self.want_id, self.want_proto)
+                        log(f"Uitgang {self.want_id} ({self.want_proto}): {self.usb_status}")
+                    if self.out_type != "none":
+                        # Gaat er iets mis met de lampgegevens, dan blijft het laatste goede beeld staan
+                        try: self._last_frame = self._build_frame()
+                        except Exception as e: log(f"DMX-beeld maken: {type(e).__name__}: {e}")
+                        self._send(self._last_frame or [0] * 512)
+                        if gen != self._gen: return
+                        fails, self._sent_at = 0, time.time()
+            except Exception as e:
+                if gen != self._gen: return
+                log(f"DMX versturen ({self.out_type}): {type(e).__name__}: {e}")
+                fails += 1
+                if fails == 1: first = time.time()
+                # Net als QLC+ een enkele misser negeren; pas opnieuw verbinden als het echt stil blijft
+                if fails >= (4 if self.out_type == "udmx" else 2) and time.time() - first > 0.8:
+                    self._close_handles()
+                    self.usb_status = "USB interrupted - auto-reconnecting..."
+                    self._retry_at, fails = time.time() + 0.5, 0
+            self._loop_at = time.time()
+            time.sleep(0.035)
+
+    def _watchdog(self):
+        """Hangt de DMX-lus vast in de driver, dan neemt een verse lus het over."""
+        while self.running:
+            time.sleep(1)
+            if time.time() - self._loop_at < 6: continue
+            log(f"DMX-lus hing vast ({self.out_type}), opnieuw gestart")
+            old = (self.out_ser, self.udmx_dev)
+            self._gen += 1
+            self.usb_lock = threading.Lock()
+            self.out_ser, self.udmx_dev, self.out_type = None, None, "none"
+            self.usb_status = "USB hing vast - opnieuw verbinden..."
+            self._retry_at, self._loop_at = time.time() + 1, time.time()
+            def drop(ser=old[0]):
+                try: ser and ser.close()
+                except Exception: pass
+            threading.Thread(target=drop, daemon=True).start()
+            threading.Thread(target=self._dmx_loop, args=(self._gen,), daemon=True).start()
+
+    def _status(self):
+        if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "Geen DMX-uitvoer! Controleer de USB-kabel"
+        return self.usb_status
 
     def check_update(self):
         import urllib.request, re
