@@ -73,6 +73,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 .sh-edit{margin-top:10px;padding:10px;background:#111622;border:1px solid #334155;border-radius:8px;min-height:88px}
 .sc-row{display:flex;margin-top:4px}.sc-row button{flex:1 1 auto;padding:4px 6px;font-size:11px;margin-right:4px}
 .sbtn{position:relative;overflow:hidden}.sh-col2{position:absolute;left:0;right:0;bottom:0;height:10px}
+.tf-pads{display:flex;flex-wrap:wrap;margin:12px -6px 0;user-select:none;-ms-user-select:none}.tf-pad{width:calc(25% - 12px);height:132px;margin:6px;padding:0;border-width:3px;border-radius:16px;background:#111622;touch-action:none;box-shadow:inset 0 0 30px rgba(0,0,0,0.6)}.tf-pad span{display:block;pointer-events:none}.tf-ic{font-size:34px;line-height:46px}.tf-nm{font-size:17px;font-weight:700;margin-top:6px}.tf-pad.lit{background:#f8fafc;color:#0b0f19 !important;box-shadow:0 0 26px #f8fafc}
 .set-bg{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.65);z-index:50}
 .set-win{position:fixed;z-index:51;left:50%;top:40px;bottom:40px;width:640px;margin-left:-320px;overflow-y:auto;background:#161b26;border:1px solid #334155;border-radius:14px;padding:18px 22px}
 .set-h{margin:16px 0 4px;color:#38bdf8;font-weight:700;font-size:13px}
@@ -102,7 +103,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <div class="set-r"><span>When VibeDMX opens</span><select data-cfg="upd"><option value="ask">Check and ask first</option><option value="auto">Install automatically</option><option value="off">Don't check</option></select></div>
 <div class="set-h">Startup</div>
 <div class="set-r"><span>Reconnect the last USB output automatically</span><input type="checkbox" data-cfg="remember"></div>
-<div class="set-r"><span>Open with tab</span><select data-cfg="tab"><option value="easy">Control</option><option value="groups">Groups</option><option value="stage">Stage Plan</option><option value="fx">Live FX</option><option value="scenes">Scenes</option><option value="desk">32 Faders</option></select></div>
+<div class="set-r"><span>Open with tab</span><select data-cfg="tab"><option value="easy">Control</option><option value="groups">Groups</option><option value="stage">Stage Plan</option><option value="fx">Live FX</option><option value="touch">Touch FX</option><option value="scenes">Scenes</option><option value="desk">32 Faders</option></select></div>
 <div class="set-r"><span>Detailed 3D lights in the Stage Plan<small>Turn off if the 3D view is slow</small></span><input type="checkbox" data-cfg="detail"></div>
 <div class="set-h">Controls</div>
 <div class="set-r"><span>Keys 1 to 4 for the Flash Pads</span><input type="checkbox" data-cfg="keys"></div>
@@ -119,6 +120,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <button class="tab" onclick="tab('groups',this)">👥 Groups</button>
 <button class="tab" onclick="tab('stage',this);stPanel()">🗺️ Stage Plan</button>
 <button class="tab" onclick="tab('fx',this)">✨ Live FX</button>
+<button class="tab" onclick="tab('touch',this);renderTouch()">⚡ Touch FX</button>
 <button class="tab" onclick="tab('scenes',this);renderSc();renderShow()">🚀 Scenes</button>
 <button class="tab" onclick="tab('desk',this)">🎚️ 32 Faders</button>
 <button class="tab" onclick="tab('patch',this)">💡 Fixture Library</button>
@@ -151,6 +153,12 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <div id="grpPickList" class="row"></div>
 </div>
 <div id="grpManageList"></div>
+</div>
+<div id="touch" class="panel">
+<div class="card">
+<div class="row" style="margin-top:0"><strong style="color:#38bdf8">⚡ Touch FX</strong><button type="button" id="tfLatch" title="Hold the buttons, or tap once for on and once for off" onclick="TF.latch=!TF.latch;tfClear();renderTouch()"></button><span>Effect speed</span><input type="range" class="rng" id="tfSpd" min="0" max="100" value="60" style="width:180px"><strong id="tfMsg" style="font-size:13px;color:#fbbf24"></strong></div>
+<div id="tfPads" class="tf-pads"></div>
+</div>
 </div>
 <div id="scenes" class="panel">
 <div class="card" style="border-color:#a855f788">
@@ -343,7 +351,7 @@ function setMove(f,chs,role,v){var s=f.start-1,i=chs.indexOf(role),k=chs.indexOf
 function moveTick(lib){homeStop();var now=Date.now(),dt=(now-MV.last)/1000;MV.last=now;if(dt>0.5){MV.pos={};dt=0.055;}dt=Math.min(dt,0.12);
 var ty=fxState.mType,L=getEngineFixtures(fxState.mPick),ap=fxState.mSize/100*127*(fxState.mPanLim||100)/100,at=fxState.mSize/100*127*(fxState.mTiltLim||100)/100,cap=Math.min(ty==="tilt"?99:MV.maxP*0.95/ap,ty==="pan"?99:MV.maxT*0.95/(at*(ty==="fig8"?1.2:1))),w;
 if(bpmFxSync){var b=fxState.mSpeed>66?4:(fxState.mSpeed>33?8:16);w=2*Math.PI*bpm/60/b;while(w>cap){w/=2;}}else w=Math.min(cap,fxState.mSpeed*0.0727);
-MV.ph+=w*dt;for(var j=0;j<L.length;j++){var f=data.fixtures[L[j]];if(!f)continue;var chs=lib[f.type]||[],s=f.start-1,o=fxState.mFan/100*2*Math.PI*j/Math.max(1,L.length),q=MV.ph+o,x=0,y=0;
+w=Math.min(w*tfFast(),Math.max(w,cap));MV.ph+=w*dt;for(var j=0;j<L.length;j++){var f=data.fixtures[L[j]];if(!f)continue;var chs=lib[f.type]||[],s=f.start-1,o=fxState.mFan/100*2*Math.PI*j/Math.max(1,L.length),q=MV.ph+o,x=0,y=0;
 if(ty==="circle"){x=Math.cos(q);y=Math.sin(q);}else if(ty==="fig8"){x=Math.sin(q);y=Math.sin(2*q)*0.6;}else if(ty==="pan")x=Math.sin(q);else if(ty==="tilt")y=Math.sin(q);else{x=Math.sin(q*0.61+j*2.3)*0.6+Math.sin(q*0.97+j*1.1)*0.4;y=Math.sin(q*0.73+j*1.7)*0.6+Math.sin(q*0.89+j*2.9)*0.4;}
 var P=MV.pos[L[j]],pi=chs.indexOf("Pan"),ti=chs.indexOf("Tilt");if(!P)P=MV.pos[L[j]]={p:pi>=0?dmx[s+pi]:128,t:ti>=0?dmx[s+ti]:128};
 P.p+=Math.max(-MV.maxP*dt,Math.min(MV.maxP*dt,128+x*ap-P.p));P.t+=Math.max(-MV.maxT*dt,Math.min(MV.maxT*dt,128+y*at-P.t));setMove(f,chs,"Pan",P.p);setMove(f,chs,"Tilt",P.t);
@@ -353,11 +361,12 @@ function getEngineFixtures(pickObj){var keys=new Array(),res=new Array();for(var
 function fxOn(s){return s.cType!=="off"||s.mType!=="off"||s.bType!=="off";}
 /* every effect in a show has its own settings and its own movement, so several can run at once */
 function withFx(x,go){var a=fxState,m=MV;fxState=x.st;MV=x.mv;try{return go();}finally{fxState=a;MV=m;}}
-function fxRun(lib){if(bpmFxSync){fxState.t=((Date.now()-bpmAnchor)/(60000/bpm))*Math.PI;}else{fxState.t+=0.05;}var cA=hexRgb(fxState.c1),cB=hexRgb(fxState.c2);if(fxState.cType!=="off"){var cList=getEngineFixtures(fxState.cPick);for(var i=0;i<cList.length;i++){var fi=cList[i],f=data.fixtures[fi];if(!f)continue;var fx=typeof f.x==="number"?f.x:0.5,ph=fxState.t*(fxState.cSpeed*0.09)-(fx*(fxState.cSpread*0.08)),r=0,g=0,b=0;if(fxState.cType==="rainbow"){var rgb=hslRgb(((ph*60)%360+360)%360,1,0.5);r=rgb[0];g=rgb[1];b=rgb[2];}else if(fxState.cType==="chase"){var w=Math.max(0,Math.sin(ph*2.2));r=Math.round(cA[0]*w);g=Math.round(cA[1]*w);b=Math.round(cA[2]*w);}else if(fxState.cType==="swap"){var pk=Math.sin(ph*1.8)>=0?cA:cB;r=pk[0];g=pk[1];b=pk[2];}else{var on=Math.random()<(fxState.cSpeed/160);r=on?cA[0]:0;g=on?cA[1]:0;b=on?cA[2]:0;}setFixtureColor(fi,r,g,b,false);}}if(fxState.mType!=="off")moveTick(lib);if(fxState.bType!=="off"){var bList=getEngineFixtures(fxState.bPick);for(var k=0;k<bList.length;k++){var bi=bList[k],bf2=data.fixtures[bi];if(!bf2)continue;var bchs=lib[bf2.type]||new Array(),bs2=bf2.start-1,bph=fxState.t*(fxState.bSpeed*0.11),lvl=Math.round((0.5+0.5*Math.sin(bph*2.0))*255);setAll(bf2,bchs,"Dimmer",lvl);}}}
+function bfxLevel(ty,k,n,p,sp){var o=n>1?k/n:0,c=n>1?Math.abs(k-(n-1)/2)/((n-1)/2):0,s=Math.floor(p*1.3);if(ty==="chase")return s%Math.max(1,n)===k?1:0;if(ty==="center")return Math.pow(0.5+0.5*Math.sin(p*2-c*sp*Math.PI*2),2);if(ty==="alt")return (s+k)%2?1:0;if(ty==="twinkle")return rnd(k,s)<0.45?1:0.05;if(ty==="strobe")return fr(p*1.6)<0.5?1:0;return 0.5+0.5*Math.sin(p*2-o*sp*Math.PI*2);}
+function fxRun(lib){if(bpmFxSync){fxState.t=((Date.now()-bpmAnchor)/(60000/bpm))*Math.PI*(tfFast()>1?2:1);}else{fxState.t+=0.05*tfFast();}var cA=hexRgb(fxState.c1),cB=hexRgb(fxState.c2);if(fxState.cType!=="off"){var cList=getEngineFixtures(fxState.cPick);for(var i=0;i<cList.length;i++){var fi=cList[i],f=data.fixtures[fi];if(!f)continue;var fx=typeof f.x==="number"?f.x:0.5,ph=fxState.t*(fxState.cSpeed*0.09)-(fx*(fxState.cSpread*0.08)),r=0,g=0,b=0;if(fxState.cType==="rainbow"){var rgb=hslRgb(((ph*60)%360+360)%360,1,0.5);r=rgb[0];g=rgb[1];b=rgb[2];}else if(fxState.cType==="chase"){var w=Math.max(0,Math.sin(ph*2.2));r=Math.round(cA[0]*w);g=Math.round(cA[1]*w);b=Math.round(cA[2]*w);}else if(fxState.cType==="center"){var wc=Math.max(0,Math.sin((fxState.t*(fxState.cSpeed*0.09)-Math.abs(fx-0.5)*2*(fxState.cSpread*0.08))*2.2));r=Math.round(cA[0]*wc);g=Math.round(cA[1]*wc);b=Math.round(cA[2]*wc);}else if(fxState.cType==="swap"){var pk=Math.sin(ph*1.8)>=0?cA:cB;r=pk[0];g=pk[1];b=pk[2];}else{var on=Math.random()<(fxState.cSpeed/160);r=on?cA[0]:0;g=on?cA[1]:0;b=on?cA[2]:0;}setFixtureColor(fi,r,g,b,false);}}if(fxState.mType!=="off")moveTick(lib);if(fxState.bType!=="off"){var bList=getEngineFixtures(fxState.bPick);for(var k=0;k<bList.length;k++){var bi=bList[k],bf2=data.fixtures[bi];if(!bf2)continue;var bchs=lib[bf2.type]||new Array(),bs2=bf2.start-1,bph=fxState.t*(fxState.bSpeed*0.11),lvl=Math.round(bfxLevel(fxState.bType,k,bList.length,bph,fxState.bSpread/100)*255);setAll(bf2,bchs,"Dimmer",lvl);}}}
 setInterval(function(){var cs=document.getElementById("cfxSpdV");if(cs)cs.textContent=fxState.cSpeed;var cr=document.getElementById("cfxSprV");if(cr)cr.textContent=fxState.cSpread;var ms=document.getElementById("mfxSpdV");if(ms)ms.textContent=fxState.mSpeed;var mz=document.getElementById("mfxSizeV");if(mz)mz.textContent=fxState.mSize;var mf=document.getElementById("mfxFanV");if(mf)mf.textContent=fxState.mFan;var bs=document.getElementById("bfxSpdV");if(bs)bs.textContent=fxState.bSpeed;var br=document.getElementById("bfxSprV");if(br)br.textContent=fxState.bSpread;var fxl=SH.fxs,lib=getLib();if(!fxOn(fxState)&&!fxl.length)return;if(fxOn(fxState))fxRun(lib);for(var n=0;n<fxl.length;n++)withFx(fxl[n],function(){fxRun(lib);});updateSwatches();push();},55);
 function renderEasy(){var el=document.getElementById("easyList");if(!el)return;if(!data.fixtures.length){setEl(el,[mk("p","","Go to Fixture Library to add fixtures.")]);return;}var grouped={};for(var g=0;g<data.groups.length;g++)for(var m=0;m<data.groups[g].members.length;m++)grouped[data.groups[g].members[m]]=true;var free=new Array();for(var fi=0;fi<data.fixtures.length;fi++)if(!grouped[fi])free.push(buildFixtureCard(data.fixtures[fi],fi));setEl(el,free);updateSwatches();}
 function renderPatch(){var lib=getLib(),lt=document.getElementById("libType"),pl=document.getElementById("patchList");if(lt){var ks=Object.keys(lib),opts=new Array();for(var k=0;k<ks.length;k++)opts.push(new Option(ks[k]+" ("+lib[ks[k]].length+" ch)",ks[k]));setEl(lt,opts);}if(pl){var arr=new Array();LTH=[];for(var i=0;i<data.fixtures.length;i++){(function(idx){var f=data.fixtures[idx],c=mk("div","card row"),tc=thumb(fixKind(f),104,80,{lv:0}),ms=mk("select"),b=mk("button","","Delete");b.type="button";b.style.marginLeft="auto";b.style.background="#991b1b";b.onclick=function(){delFix(idx);};var n=lib[f.type]?lib[f.type].length:0,ad=mk("input"),ts=mk("select"),lk=Object.keys(lib);ad.type="number";ad.min=1;ad.max=512;ad.value=f.start;ad.style.width="70px";ad.onchange=function(){var v=parseInt(ad.value,10);if(!(v>=1&&v<=512)){ad.value=f.start;return;}f.start=v;save();render();};for(var z=0;z<lk.length;z++)ts.add(new Option(lk[z]+" ("+lib[lk[z]].length+" ch)",lk[z]));if(!lib[f.type])ts.add(new Option(f.type+" (unknown)",f.type));ts.value=f.type;ts.style.maxWidth="300px";ts.onchange=function(){f.type=ts.value;f.home=null;save();render();};LTH.push({i:idx,cv:tc,sg:""});var tb=mk("div","mdl-box");tb.appendChild(tc);c.appendChild(tb);for(var y=0;y<MK.length;y++)ms.add(new Option(MK[y][1],MK[y][0]));ms.value=f.mdl||"auto";ms.title="3D model";ms.onchange=function(){f.mdl=ms.value;save();render();};c.appendChild(mk("strong","",f.name));if(OLDP.indexOf(f.type)>=0){var ow=mk("small","","Old profile, may be wrong. Choose the light again in Fixture Studio.");ow.style.color="#fbbf24";c.appendChild(ow);}c.appendChild(mk("small","","Profile:"));c.appendChild(ts);c.appendChild(mk("small","","Model:"));c.appendChild(ms);c.appendChild(mk("small","","Address:"));c.appendChild(ad);c.appendChild(mk("small","",n?"CH "+f.start+"-"+(f.start+n-1):""));c.appendChild(b);arr.push(c);})(i);}setEl(pl,arr);}}
-function render(){fixGroups();var fns=[updateSmokeBtn,renderGroups,renderStage,renderFxTargets,renderEasy,renderSc,renderShow,renderPatch,renderCatalog,checkOverlaps];for(var i=0;i<fns.length;i++){try{fns[i]();}catch(e){document.getElementById("stat").textContent="ERR: "+e.message;}}}
+function render(){fixGroups();var fns=[updateSmokeBtn,renderGroups,renderStage,renderFxTargets,renderEasy,renderSc,renderTouch,renderShow,renderPatch,renderCatalog,checkOverlaps];for(var i=0;i<fns.length;i++){try{fns[i]();}catch(e){document.getElementById("stat").textContent="ERR: "+e.message;}}}
 /* ===== 3D STAGE PLANNER (canvas 2D, ES5, geen WebGL nodig) ===== */
 var TSHAPES=[["straight","Straight"],["corner","Corner (L)"],["tee","T-piece"],["cross","Cross"],["rect","Square / rectangle"],["circle","Circle"],["curve","Half arc (flat)"],["gate","Gate (with legs)"],["arch","Arch (standing)"],["tower","Tower / totem"]];
 var TPROFS=[["box","Square (4 tubes)"],["tri","Triangle (3 tubes)"],["flat","Flat / ladder (2 tubes)"]];
@@ -647,7 +656,7 @@ function renderStage(){stNorm();followTruss();stPanel();S3.dirty=true;updateSwat
 (function(){var cv=document.getElementById("stageCv");cv.onmousedown=stDown;cv.ondblclick=scDbl;cv.oncontextmenu=function(){return false;};document.addEventListener("mousemove",stMove);document.addEventListener("mouseup",stUp);
 function wh(e){e.preventDefault();stZoom((e.deltaY||-e.wheelDelta)>0?1.1:0.91);}cv.addEventListener("wheel",wh);
 document.addEventListener("keydown",function(e){if(!S3.sel||(S3.sel.k!=="i"&&S3.sel.k!=="t")||S3.host||!stActive())return;var t=document.activeElement?document.activeElement.tagName:"";if(t==="INPUT"||t==="SELECT")return;if(e.key==="Delete"||e.key==="Del"){if(S3.sel.k==="t")delTarget();else delItem();}else if(e.key==="r"||e.key==="R")turnItem(15);});
-setInterval(function(){if(!stActive())return;stResize();var sg="",live=false,lib=getLib();for(var i=0;i<data.fixtures.length;i++){var f=data.fixtures[i],chs=lib[f.type]||CATALOG[f.type]||[];sg+=f.start+f.name+dmx.slice(f.start-1,f.start-1+Math.max(1,chs.length)).join(",")+";";var lt=fixLight(f,lib);if(lt.pan>=0||lt.tilt>=0){var mm=S3.mv[i],dp,dq;if(!mm||mm.n!==f.name)mm=S3.mv[i]={n:f.name,p:lt.pan,t:lt.tilt};dp=lt.pan-mm.p;dq=lt.tilt-mm.t;if(Math.abs(dp)+Math.abs(dq)>0.05){mm.p+=clamp(dp*0.3,-9,9);mm.t+=clamp(dq*0.3,-12,12);live=true;}}if(lt.ball&&lt.lv>0&&lt.motor>0){S3.spin=(S3.spin+lt.motor*0.012)%360;live=true;}if(lt.strobe||smokeOn(f,lib))live=true;}sg+=document.getElementById("master").value+bo;if(sg!==S3.sig){S3.sig=sg;S3.dirty=true;if(SC.mode==="ctrl"&&document.activeElement.type!=="number")stVals();}if(S3.dirty||live){S3.dirty=false;var t0=Date.now();drawStage();S3.ms=(S3.ms||0)*0.9+(Date.now()-t0)*0.1;if(S3.ms>45&&cfg("detail")&&!S3.low){S3.low=true;S3.dirty=true;document.getElementById("stat").textContent="Using simpler lights to keep the 3D view smooth";}}},40);})();
+setInterval(function(){if(!stActive())return;stResize();var sg="",live=false,lib=getLib();for(var i=0;i<data.fixtures.length;i++){var f=data.fixtures[i],chs=lib[f.type]||CATALOG[f.type]||[];sg+=f.start+f.name+dmx.slice(f.start-1,f.start-1+Math.max(1,chs.length)).join(",")+";";var lt=fixLight(f,lib);if(lt.pan>=0||lt.tilt>=0){var mm=S3.mv[i],dp,dq;if(!mm||mm.n!==f.name)mm=S3.mv[i]={n:f.name,p:lt.pan,t:lt.tilt};dp=lt.pan-mm.p;dq=lt.tilt-mm.t;if(Math.abs(dp)+Math.abs(dq)>0.05){mm.p+=clamp(dp*0.3,-9,9);mm.t+=clamp(dq*0.3,-12,12);live=true;}}if(lt.ball&&lt.lv>0&&lt.motor>0){S3.spin=(S3.spin+lt.motor*0.012)%360;live=true;}if(lt.strobe||smokeOn(f,lib))live=true;}sg+=document.getElementById("master").value+bo;if(sg!==S3.sig){S3.sig=sg;S3.dirty=true;if(SC.mode==="ctrl"&&document.activeElement.type!=="number")stVals();}if(S3.dirty||live){S3.dirty=false;var t0=Date.now();tfShow(drawStage);S3.ms=(S3.ms||0)*0.9+(Date.now()-t0)*0.1;if(S3.ms>45&&cfg("detail")&&!S3.low){S3.low=true;S3.dirty=true;document.getElementById("stat").textContent="Using simpler lights to keep the 3D view smooth";}}},40);})();
 function stActive(){return S3.host||document.getElementById("stage").className.indexOf("active")>=0;}
 /* ===== LAMPEN BEDIENEN IN HET STAGE PLAN ===== */
 var SC={mode:"ctrl",sel:{},multi:false,n:0,aim:null};
@@ -848,7 +857,7 @@ function thumb(e,w,h,o){var cv=mk("canvas","mdl");cv.width=w*2;cv.height=h*2;cv.
 function segCols(f,lt){var chs=fxChs(f),s=f.start-1,R=[],G=[],B=[],i;for(i=0;i<chs.length;i++){if(chs[i]==="Red")R.push(dmx[s+i]||0);else if(chs[i]==="Green")G.push(dmx[s+i]||0);else if(chs[i]==="Blue")B.push(dmx[s+i]||0);}if(R.length>1&&R.length===G.length&&R.length===B.length)return R.map(function(v,k){return [v,G[k],B[k]];});var l=lt.cols&&lt.cols.length?lt.cols:[lt.col];return l.map(function(q){return q.split(",").map(Number);});}
 function isUp(f){return isMover(f)?f.aimT>90:!f.hang;}
 /* lights are drawn a bit larger than life, otherwise they are dots on a big stage */
-function stSz(e){return BARK[e.k]?1.15:1.6;}
+function stSz(e){return 1;}
 function fy(f){var e=fixKind(f);if(onFloor(e))return f.h;return f.h+(isUp(f)?Math.max(0.12,modelTop(e)*stSz(e)):0.12);}
 function pose(f,lt){var rg=rangeOf(f),pn=lt.pan>=0?(f.invP?-1:1)*(lt.pan-128)/255*rg[0]:0,tl=lt.tilt>=0?(f.invT?-1:1)*(lt.tilt-128)/255*rg[1]:0;return {a0:f.aimR,a:f.aimR+pn+(lt.ball?S3.spin:0),t:f.aimT+tl,up:isUp(f)};}
 /* big turning preview in the catalog */
@@ -1022,6 +1031,46 @@ function remapPick(p,kd,i){var o={},had=false,n=0;for(var k in p){if(!p[k])conti
 function remapAll(kd,i){fxState.cPick=remapPick(fxState.cPick,kd,i);fxState.mPick=remapPick(fxState.mPick,kd,i);fxState.bPick=remapPick(fxState.bPick,kd,i);["cPick","mPick","bPick"].forEach(function(k){delete fxState[k]["fix:-1"];});normShows();for(var s=0;s<data.shows.length;s++)for(var b=0;b<data.shows[s].blocks.length;b++){var f=data.shows[s].blocks[b].fx;if(f&&f.p)f.p=f.p.map(function(p){return remapPick(p,kd,i);});["aims","cols"].forEach(function(ak){var bb=data.shows[s].blocks[b],am=bb[ak];if(am)bb[ak]=am.filter(function(a){return a.who!==kd+":"+i;}).map(function(a){var q=a.who.split(":");if(q[0]===kd&&+q[1]>i)a.who=kd+":"+(q[1]-1);return a;});});}}
 document.addEventListener("mousemove",shMove);document.addEventListener("mouseup",shUp);
 document.addEventListener("keydown",function(e){if(document.getElementById("scenes").className.indexOf("active")<0)return;var t=document.activeElement?document.activeElement.tagName:"";if(t==="INPUT"||t==="SELECT")return;if(e.keyCode===46&&SH.sel)delBlk();else if(e.keyCode===32&&t!=="BUTTON"){e.preventDefault();showPlay();}});
+/* ===== TOUCH FX: special effects zolang je ze vasthoudt, bovenop alles wat al loopt ===== */
+var TF={held:{},ptr:{},latch:false,ov:null,sm:false,lock:false,t0:0,ck:{},n:0};
+var TFB=[["strobe","Strobe","⚡","#e2e8f0"],["blinder","Blinder","💡","#fbbf24"],["dark","Blackout","⬛","#ef4444"],["smoke","Smoke","💨","#94a3b8"],["speed","Speed","⏩","#38bdf8"],["cstrobe","Color Strobe","🌈","#d946ef"],["rainbow","Rainbow","🎨","#22c55e"],["sparkle","Sparkle","✨","#67e8f9"],["chase","Chase","➡️","#fb923c"],["center","Center Burst","💥","#f43f5e"],["split","Ping Pong","🏓","#818cf8"],["shake","Head Shake","🔄","#a855f7"]];
+function fr(x){return x-Math.floor(x);}
+function rnd(a,b){return fr(Math.sin(a*127.1+b*311.7+7.3)*43758.5453);}
+function tfOn(k){return !!TF.held[k];}
+function tfFast(){return tfOn("speed")?3:1;}
+function tfSay(t){var e=document.getElementById("tfMsg");if(e)e.textContent=t;}
+function tfAny(){for(var k in TF.held)if(k!=="speed"&&k!=="smoke")return true;return false;}
+function tfPress(e,k){if(e.preventDefault)e.preventDefault();tfSay("");if(k==="smoke"&&!smokeChannels().length){tfSay("Add a smoke machine first");return;}if(k==="shake"&&!moverIdx().length){tfSay("Add a moving head first");return;}if(k==="speed"&&!fxOn(fxState)&&!SH.fxs.length)tfSay("Speed makes running effects faster. Start one in Live FX or a show.");
+if(!tfAny())TF.t0=Date.now();if(TF.latch&&k!=="smoke"){if(TF.held[k])delete TF.held[k];else TF.held[k]=1;}else{TF.held[k]=1;TF.ptr[e.pointerId]=k;}tfLit();tfTick();}
+function tfRel(e){var k=TF.ptr[e.pointerId];if(!k)return;delete TF.ptr[e.pointerId];for(var z in TF.ptr)if(TF.ptr[z]===k)return;delete TF.held[k];tfLit();tfTick();}
+function tfClear(){TF.held={};TF.ptr={};tfLit();tfTick();}
+document.addEventListener("pointerup",tfRel);document.addEventListener("pointercancel",tfRel);
+window.addEventListener("blur",function(){var a=TF.ptr;TF.ptr={};for(var z in a)delete TF.held[a[z]];tfLit();tfTick();});
+function tfLit(){var l=document.querySelectorAll("#touch [data-fx]");for(var i=0;i<l.length;i++)setCls(l[i],"lit",!!TF.held[l[i].getAttribute("data-fx")]);}
+/* kanaalwaarden voor een kleur, bewaard zodat dit snel blijft */
+function tfT(i,q){var h=toHex(Math.round(q[0]/5)*5,Math.round(q[1]/5)*5,Math.round(q[2]/5)*5),ky=i+h;if(TF.ck[ky])return TF.ck[ky];if(TF.n++>4000){TF.ck={};TF.n=0;}var r=TF.ck[ky]=colT(i,{c:h,d:100});delete SH.cache["c"+i+h+100];return r;}
+/* {kanaal: waarde} die over het gewone licht heen gaat */
+function tfMap(now){var o={},lib=getLib(),t=(now-TF.t0)/1000,sp=+document.getElementById("tfSpd").value/100,hz=2+sp*10,on=fr(t*hz)<0.5,ids=lampIdx().sort(function(a,b){return (data.fixtures[a].x||0)-(data.fixtures[b].x||0)||a-b;}),n=ids.length,u=t*(0.4+sp*2.6);
+for(var j=0;j<n;j++){var i=ids[j],f=data.fixtures[i],c=lib[f.type]||fxChs(f),s=f.start-1,q=null,lv=1,d=c.indexOf("Dimmer"),si=c.indexOf("Strobe"),k,ct=n>1?Math.abs(j-(n-1)/2)/((n-1)/2):0;
+if(tfOn("rainbow"))q=hslRgb(fr(u*0.4-j/Math.max(1,n))*360,1,0.5);
+if(tfOn("split")){k=(Math.floor(u*2)+j)%2;q=k?[255,0,80]:[0,120,255];}
+if(tfOn("chase")){q=[255,255,255];lv=Math.floor(u*4)%n===j?1:0;}
+if(tfOn("center")){q=q||[255,255,255];lv=clamp(1-Math.abs(fr(u)*1.5-ct)*2.2,0,1);}
+if(tfOn("sparkle")){q=[255,255,255];lv=rnd(i,Math.floor(now/70))<0.25?1:0.03;}
+if(tfOn("cstrobe")){q=hslRgb(Math.floor(rnd(i,Math.floor(t*hz))*12)*30,1,0.5);lv=on?1:0;}
+if(tfOn("strobe")){if(!q&&!litIn(dmx,f,c))q=[255,255,255];if(si<0||q)lv=on?lv:0;else o[s+si]=Math.round(60+sp*190);}
+if(tfOn("blinder")){q=[255,255,255];lv=1;if(si>=0)o[s+si]=0;}
+if(tfOn("dark")){lv=0;}
+if(q){var T=tfT(i,q);for(k=0;k<T.length;k++){var r=c[T[k][0]-s];o[T[k][0]]=T[k][2]||(d>=0&&r!=="Dimmer")?T[k][1]:Math.round(T[k][1]*lv);}if(si>=0&&o[s+si]===undefined)o[s+si]=0;}
+else if(lv<1){if(d>=0)o[s+d]=Math.round((dmx[s+d]||0)*lv);else for(k=0;k<c.length;k++)if(CROLE.indexOf(c[k])>=0)o[s+k]=Math.round((dmx[s+k]||0)*lv);}
+if(tfOn("shake")&&isMover(f)){var p=getPT(dmx,f,c),v={};p[0]=clamp(p[0]+Math.sin(t*(4+sp*8)*2+j)*9,0,255);p[1]=clamp(p[1]+Math.sin(t*(4+sp*8)*2.6+j*2)*9,0,255);setPT(v,f,c,p);for(k in v)o[k]=v[k];}}
+return o;}
+function tfSend(){if(!has("set_overlay"))return;if(TF.lock&&TF.ov)return;TF.lock=true;setTimeout(function(){TF.lock=false;},15);api().set_overlay(TF.ov||{},nextSeq());}
+function tfTick(){var s=tfOn("smoke");if(s!==TF.sm){TF.sm=s;fireSmoke(s?255:0);}if(tfAny()){TF.ov=tfMap(Date.now());tfSend();S3.dirty=true;}else if(TF.ov){TF.ov=null;tfSend();S3.dirty=true;}}
+setInterval(tfTick,40);
+/* het 3D-beeld laat hetzelfde zien als de echte lampen */
+function tfShow(go){if(!TF.ov)return go();var o=dmx,k;dmx=o.slice();for(k in TF.ov)dmx[k]=TF.ov[k];try{return go();}finally{dmx=o;}}
+function renderTouch(){var g=document.getElementById("tfPads");if(!g)return;TF.ck={};var b=document.getElementById("tfLatch");b.textContent=TF.latch?"Tap = on / off":"Hold to use";b.className=TF.latch?"green":"";if(g.childNodes.length===TFB.length){tfLit();return;}setEl(g,TFB.map(function(q){var e=mk("button","tf-pad"),i=mk("span","tf-ic",q[2]);e.type="button";e.setAttribute("data-fx",q[0]);e.style.borderColor=q[3];e.style.color=q[3];e.appendChild(i);e.appendChild(mk("span","tf-nm",q[1]));e.onpointerdown=function(ev){tfPress(ev,q[0]);};e.oncontextmenu=function(){return false;};return e;}));tfLit();}
 /* ===== RICHTPUNTEN: moving heads naar een plek laten schijnen ===== */
 function targets(){if(!Array.isArray(data.targets))data.targets=[];return data.targets;}
 function tgById(id){var t=targets();for(var i=0;i<t.length;i++)if(t[i].id===id)return t[i];return null;}

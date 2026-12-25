@@ -1,4 +1,4 @@
-APP_VERSION = "v4.6.0"
+APP_VERSION = "v4.8.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -197,6 +197,7 @@ class Api:
         self._udmx_be, self._udmx_bad, self._udmx_try, self._udmx_n = "", 0.0, 0.0, 0
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
+        self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
         self.data = self._read_disk_data()
         self.tok = self._read_token()
@@ -288,6 +289,18 @@ class Api:
             if seq and self._last_seq - 60000 < seq < self._last_seq: return
             if seq: self._last_seq = seq
             for i, v in enumerate(itertools.islice(vals, 512)): self._set_ch(i, v)
+
+    def set_overlay(self, vals, seq=0):
+        """Touch FX: kanalen die tijdelijk over het gewone licht heen gaan. Zonder verversing vervalt dit vanzelf."""
+        with self._dmx_lock:
+            if seq and self._ov_seq - 60000 < seq < self._ov_seq: return
+            self._ov_seq = seq or self._ov_seq
+            ov = dict()
+            for k, v in (vals or {}).items():
+                try:
+                    if 0 <= int(k) < 512: ov[int(k)] = max(0, min(255, int(v)))
+                except (TypeError, ValueError, OverflowError): pass
+            self._overlay, self._ov_at = ov, time.time()
 
     def load_data(self):
         self.data = self._read_disk_data()
@@ -662,6 +675,9 @@ class Api:
     def set_input(self, dev_id): return "Input ready"
 
     def _build_frame(self):
+        src = list(self.dmx)
+        if self._overlay and time.time() - self._ov_at < 1:
+            for c, v in self._overlay.items(): src[c] = v
         lib = self._get_full_lib()
         scale_map = list((True,) * 512)
         hold = set()
@@ -671,7 +687,7 @@ class Api:
                 if s + o < 512 and role not in LIGHT_ROLES: scale_map.__setitem__(s + o, False)
                 if role in HOLD_ROLES: hold.add(s + o)
         mult = 0.0 if self.bo else self.master
-        out = list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo and i not in hold else v) for i, v in enumerate(self.dmx))
+        out = list(int(round(v * mult)) if scale_map.__getitem__(i) else (0 if self.bo and i not in hold else v) for i, v in enumerate(src))
         # Vertaal naar de waarden die deze lamp echt gebruikt (dimmerbereik, open/strobe)
         info = self.data.get("lib_info") or {}
         for f, s in self._patched():
@@ -682,7 +698,7 @@ class Api:
                 if c < 512: out[c] = 0 if out[c] == 0 else int(round(lo + (hi - lo) * out[c] / 255.0))
             for k, (op, lo, hi) in (x.get("s") or {}).items():
                 c = s + int(k)
-                if c < 512: out[c] = op if self.dmx[c] == 0 or self.bo else int(round(lo + (hi - lo) * (self.dmx[c] - 1) / 254.0))
+                if c < 512: out[c] = op if src[c] == 0 or self.bo else int(round(lo + (hi - lo) * (src[c] - 1) / 254.0))
         return out
 
     def _send(self, frame):
