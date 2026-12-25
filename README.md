@@ -1,38 +1,55 @@
-⚡ VibeDMX Studio
+# ⚡ VibeDMX Studio
 
-A fast, lightweight, and intuitive DMX512 lighting controller for Windows — designed to make live stage lighting, music synchronization, and spatial effects effortless without complex consoles.
+A DMX512 lighting controller for Windows: control your lights in a 3D stage plan, build shows on a timeline, and sync to music.
 
-✨ Key Features
+**[⬇ Download VibeDMX.exe](https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe)** (Windows 10/11, no installation needed)
 
-• 👥 Fixture Groups & Collapsible Drawers: Organize lights into custom groups to control color, dimmer, and effects simultaneously. Grouped fixtures stay neatly tucked inside expandable drawers so your workspace remains clean.
-• 🗺️ Interactive 2D Stage Plan: Drag and drop fixtures onto a virtual stage floor (or snap them into Line, Arc/Truss, or 4 Corners layouts) with real-time color feedback on every node.
-• ✨ Spatial Live FX Engine: Run three independent real-time effect engines calculated from each fixture's X/Y stage position — assignable per group or across your entire rig:
-	• 🎨 Color FX: Rainbow Wave, Left-Right Chase, Center-Out, 2-Color Swap, and Strobe Sparkle with adjustable Speed, Spread, and dual color pickers.
-	• 🔄 Move FX: Circle, Figure 8, Pan Sweep, Tilt Wave, and Random/Motor with Speed, Size, and Fan/Phase delay.
-	• 🔦 Beam FX: Wave Pulse, Step Chase, Center-Out, Odd/Even, Twinkle, and Strobe Burst for group dimmer and shutter animations.
-• 🎧 Spotify Connect & Music Beat Sync: Link your Spotify account to extract live album-art color palettes and pulse your lights to the bass beat, complete with automatic Windows system-audio fallback.
-• 🎨 Pro Color & Theater Gels: Instant color picker, quick color presets, and built-in LEE & Rosco theater color gels.
-• 💡 Fixture Library & Custom Builder: Pre-calibrated profiles, a searchable fixture catalog, and a custom 1–16 channel fixture builder.
-• 🎚️ 32 Faders & 512-Channel Universe: Direct channel sliders with individual Off buttons, a one-click All Off reset, and a full 512-channel universe unlocked by clicking the ⚡ VibeDMX logo 3 times.
-• 🔌 Locked & Auto-Reconnecting USB-DMX: Supports uDMX (libusb0/libusb1), Open DMX, and Enttec DMX USB Pro interfaces with automatic handle recovery.
-• 🚀 Built-in GitHub Auto-Updater: Automatically checks for new versions on startup and lets you update and restart with a single click.
+![3D stage plan with live light beams](docs/stage-plan.png)
 
-🚀 Quick Start & USB Driver Setup
+## Features
 
-1. Download VibeDMX.exe from this repository.
-2. First-time uDMX USB setup: If you are using a uDMX USB adapter for the first time on Windows, you need to download Zadig from their official website (https://zadig.akeo.ie):
-	• Open Zadig, go to Options -> List All Devices, select uDMX from the dropdown, choose libusb-win32 as the driver, and click Install Driver.
-3. Launch VibeDMX.exe — if Windows SmartScreen appears, click More info -> Run anyway.
-4. Click ↻ Scan USB, select your DMX interface, and start controlling your lights!
+- **3D stage plan:** build your stage with trusses, decks, a DJ booth and speakers. Click a light to control it and see the beams live.
+- **Show builder:** put light, positions, effects and smoke on a timeline, accurate to 0.1 second.
+- **Aim points:** pick a spot on stage and let your moving heads shine on it.
+- **Fixture library:** almost 1,800 fixtures with their DMX modes, plus a builder for your own.
+- **Live FX:** color, movement and beam effects, optionally synced to the BPM.
+- **Music sync:** beat detection from your PC audio and colors from Spotify album art.
+- **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
 
-🛠️ Build From Source
+![Show builder with timeline](docs/show-builder.png)
 
-All source files (app.py, ui.html, and build.py) are included in this repository so you can inspect or compile the application yourself:
-bash
+![Fixture library](docs/fixture-library.png)
+
+The app's interface is mostly in Dutch.
+
+## Getting started
+
+1. Download `VibeDMX.exe` and start it.
+2. Connect your USB-DMX interface and click **Scan USB**. Supported: uDMX, Open DMX and Enttec DMX USB Pro.
+3. Open **Fixture Studio**, search for your light, choose the same number of channels as on the light itself, and click **+ In show**.
+4. Set your light to the DMX address the app shows.
+
+**First time using uDMX?** Install the driver with [Zadig](https://zadig.akeo.ie): choose *Options > List All Devices*, select uDMX, pick `libusb-win32` and click *Install Driver*.
+
+**Windows shows a warning?** The app isn't code-signed, so SmartScreen may block it. Click *More info > Run anyway*, or build it yourself from the source below.
+
+Your lights, scenes and shows are saved in `%APPDATA%\VibeDMX`. You can also export a backup in the **Fixture Library** tab.
+
+## Build from source
+
+```bat
 pip install pywebview pyserial pyusb libusb-package pillow soundcard numpy pyinstaller
-python build.py
+build.bat
+```
 
+| File | What it does |
+|---|---|
+| `app.py` | Window, USB-DMX output, music sync and updater |
+| `ui.html` | The whole interface |
+| `build.bat` | Builds `VibeDMX.exe` |
 
-⚠️ Windows Defender / SmartScreen Notice
+The interface has to run on the old Windows browser engine too, so `ui.html` uses ES5 JavaScript only.
 
-Because VibeDMX.exe communicates directly with USB hardware and is not commercially code-signed, Windows Defender or SmartScreen may display a prompt on first launch. You can allow it via Windows Security -> Virus & threat protection -> Protection history, or compile the executable directly from the included source code.
+## Credits
+
+The fixture library is converted from [QLC+](https://github.com/mcallegari/qlcplus), used under the Apache License 2.0. See [LICENSE-QLCplus.txt](LICENSE-QLCplus.txt).

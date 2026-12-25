@@ -4,3 +4,7 @@ build/
 dist/
 __pycache__/
 *.spec
+*.zip
+VibeDMX_oud.exe
+VibeDMX_update.exe
+do_update.bat
