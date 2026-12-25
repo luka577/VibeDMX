@@ -1,4 +1,4 @@
-APP_VERSION = "v4.8.0"
+APP_VERSION = "v4.9.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -188,6 +188,197 @@ def get_backends():
         except Exception: pass
     return [(k, _backends[k]) for k in ("b0", "b1") if k in _backends]
 
+# ===== USB-driver: Microsofts eigen WinUSB op de DMX-interface zetten =====
+# Een eigen kerneldriver moet door Microsoft ondertekend zijn. WinUSB zit al in Windows en is dat al;
+# VibeDMX kiest hem voor de interface en zet de energiebesparing van alleen dat apparaat uit.
+WINUSB_CLASS = "{88BAE032-5A81-49F0-BC3D-A4FF138216D6}"
+VIBE_GUID = "{5D1B7C52-8E0F-4C1A-9B7E-6A2F41D0C9E3}"
+SERIAL_IDS = {(0x0403, 0x6001): "FTDI (Open DMX / Enttec)", (0x0403, 0x6014): "FTDI", (0x0403, 0x6015): "FTDI", (0x1A86, 0x7523): "CH340", (0x1A86, 0x5523): "CH341", (0x10C4, 0xEA60): "CP210x"}
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+class _DevInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("ClassGuid", _GUID), ("DevInst", ctypes.c_uint32), ("Reserved", ctypes.c_size_t)]
+class _InstParams(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("Flags", ctypes.c_uint32), ("FlagsEx", ctypes.c_uint32), ("hwndParent", ctypes.c_void_p), ("MsgHandler", ctypes.c_void_p), ("MsgContext", ctypes.c_void_p), ("FileQueue", ctypes.c_void_p), ("ClassInstallReserved", ctypes.c_size_t), ("Reserved", ctypes.c_uint32), ("DriverPath", ctypes.c_wchar * 260)]
+class _DrvInfo(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("DriverType", ctypes.c_uint32), ("Reserved", ctypes.c_size_t), ("Description", ctypes.c_wchar * 256), ("MfgName", ctypes.c_wchar * 256), ("ProviderName", ctypes.c_wchar * 256), ("DriverDate", ctypes.c_uint32 * 2), ("DriverVersion", ctypes.c_uint64)]
+class _PropChange(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("InstallFunction", ctypes.c_uint32), ("StateChange", ctypes.c_uint32), ("Scope", ctypes.c_uint32), ("HwProfile", ctypes.c_uint32)]
+class _ShellExec(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint32), ("fMask", ctypes.c_uint32), ("hwnd", ctypes.c_void_p), ("lpVerb", ctypes.c_wchar_p), ("lpFile", ctypes.c_wchar_p), ("lpParameters", ctypes.c_wchar_p), ("lpDirectory", ctypes.c_wchar_p), ("nShow", ctypes.c_int), ("hInstApp", ctypes.c_void_p), ("lpIDList", ctypes.c_void_p), ("lpClass", ctypes.c_wchar_p), ("hkeyClass", ctypes.c_void_p), ("dwHotKey", ctypes.c_uint32), ("hIcon", ctypes.c_void_p), ("hProcess", ctypes.c_void_p)]
+
+class UsbDevices:
+    """Lijst van aangesloten USB-apparaten via Windows SetupAPI."""
+    def __init__(self):
+        self.s = s = ctypes.WinDLL("setupapi", use_last_error=True)
+        V, D, W, P = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER
+        def sig(name, res, *args):
+            f = getattr(s, name); f.restype, f.argtypes = res, args
+        B = ctypes.c_int
+        sig("SetupDiGetClassDevsW", V, V, W, V, D)
+        sig("SetupDiEnumDeviceInfo", B, V, D, P(_DevInfo))
+        sig("SetupDiGetDeviceInstanceIdW", B, V, P(_DevInfo), W, D, V)
+        sig("SetupDiGetDeviceRegistryPropertyW", B, V, P(_DevInfo), D, V, V, D, V)
+        sig("SetupDiSetDeviceRegistryPropertyW", B, V, P(_DevInfo), D, V, D)
+        sig("SetupDiGetDeviceInstallParamsW", B, V, P(_DevInfo), P(_InstParams))
+        sig("SetupDiSetDeviceInstallParamsW", B, V, P(_DevInfo), P(_InstParams))
+        sig("SetupDiBuildDriverInfoList", B, V, P(_DevInfo), D)
+        sig("SetupDiDestroyDriverInfoList", B, V, P(_DevInfo), D)
+        sig("SetupDiEnumDriverInfoW", B, V, P(_DevInfo), D, D, P(_DrvInfo))
+        sig("SetupDiSetClassInstallParamsW", B, V, P(_DevInfo), V, D)
+        sig("SetupDiCallClassInstaller", B, D, V, P(_DevInfo))
+        sig("SetupDiDestroyDeviceInfoList", B, V)
+        self.h = s.SetupDiGetClassDevsW(None, "USB", None, 2 | 4)
+        if self.h in (None, ctypes.c_void_p(-1).value): raise OSError("Windows can't list USB devices")
+
+    def close(self): self.s.SetupDiDestroyDeviceInfoList(self.h)
+
+    def prop(self, d, n):
+        buf = ctypes.create_unicode_buffer(1024)
+        return buf.value if self.s.SetupDiGetDeviceRegistryPropertyW(self.h, ctypes.byref(d), n, None, buf, 2046, None) else ""
+
+    def all(self):
+        i, out = 0, list()
+        while True:
+            d = _DevInfo(); d.cbSize = ctypes.sizeof(d)
+            if not self.s.SetupDiEnumDeviceInfo(self.h, i, ctypes.byref(d)): return out
+            i += 1
+            buf = ctypes.create_unicode_buffer(400)
+            if not self.s.SetupDiGetDeviceInstanceIdW(self.h, ctypes.byref(d), buf, 400, None): continue
+            m = re.match(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\", buf.value, re.I)
+            if m: out.append((buf.value, (int(m.group(1), 16), int(m.group(2), 16)), d))
+
+    def find(self, inst):
+        for q in self.all():
+            if q[0].upper() == inst.upper(): return q
+        raise OSError("The interface is no longer connected")
+
+def _dev_params(inst, values=None):
+    import winreg
+    path = "SYSTEM\\CurrentControlSet\\Enum\\" + inst + "\\Device Parameters"
+    if values is None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as k: return winreg.QueryValueEx(k, "DeviceInterfaceGUIDs")[0]
+        except OSError: return []
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_SET_VALUE) as k:
+        for n, t, v in values: winreg.SetValueEx(k, n, 0, winreg.REG_MULTI_SZ if t == "m" else winreg.REG_DWORD, v)
+
+AWAKE = [("EnhancedPowerManagementEnabled", "d", 0), ("DeviceIdleEnabled", "d", 0), ("DefaultIdleState", "d", 0)]
+
+def driver_list():
+    res, u = list(), UsbDevices()
+    try:
+        for inst, key, d in u.all():
+            sv = u.prop(d, 4)
+            if key in UDMX_IDS:
+                s = sv.lower()
+                own = s == "winusb" and any(str(g).upper() == VIBE_GUID for g in _dev_params(inst))
+                res.append({"id": inst, "name": f"uDMX ({key[0]:04X}:{key[1]:04X})", "kind": "udmx", "own": own, "driver": "VibeDMX driver (WinUSB)" if own else {"winusb": "WinUSB", "libusb0": "libusb-win32", "libusbk": "libusbK", "": "No driver"}.get(s, sv)})
+            elif key in SERIAL_IDS:
+                res.append({"id": inst, "name": u.prop(d, 12) or SERIAL_IDS[key], "kind": "serial", "own": False, "driver": sv or "No driver"})
+    finally: u.close()
+    return res
+
+def _restart_device(u, d):
+    pc = _PropChange(8, 0x12, 3, 1, 0)
+    if not u.s.SetupDiSetClassInstallParamsW(u.h, ctypes.byref(d), ctypes.byref(pc), ctypes.sizeof(pc)): return False
+    if not u.s.SetupDiCallClassInstaller(0x12, u.h, ctypes.byref(d)): return False
+    p = _InstParams(); p.cbSize = ctypes.sizeof(p)
+    return bool(u.s.SetupDiGetDeviceInstallParamsW(u.h, ctypes.byref(d), ctypes.byref(p))) and not p.Flags & 0x180
+
+def _winusb_driver(u, d):
+    """Zoekt 'WinUsb Device' in het winusb.inf dat bij Windows hoort."""
+    p = _InstParams(); p.cbSize = ctypes.sizeof(p)
+    if not u.s.SetupDiGetDeviceInstallParamsW(u.h, ctypes.byref(d), ctypes.byref(p)): return None
+    p.Flags |= 0x10000 | 0x800000
+    p.FlagsEx |= 0x800
+    p.DriverPath = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "INF", "winusb.inf")
+    if not u.s.SetupDiSetDeviceInstallParamsW(u.h, ctypes.byref(d), ctypes.byref(p)): return None
+    if not u.s.SetupDiBuildDriverInfoList(u.h, ctypes.byref(d), 1): return None
+    i, found = 0, list()
+    while True:
+        v = _DrvInfo(); v.cbSize = ctypes.sizeof(v)
+        if not u.s.SetupDiEnumDriverInfoW(u.h, ctypes.byref(d), 1, i, ctypes.byref(v)): break
+        found.append(v); i += 1
+    pick = [v for v in found if "winusb" in v.Description.lower()] or (found if len(found) == 1 else [])
+    return pick[0] if pick else None
+
+def _uninstall(u, d):
+    nd, cm, rb, root = ctypes.WinDLL("newdev", use_last_error=True), ctypes.WinDLL("cfgmgr32"), ctypes.c_int(0), ctypes.c_uint32(0)
+    nd.DiUninstallDevice.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    if not nd.DiUninstallDevice(None, u.h, ctypes.byref(d), 0, ctypes.byref(rb)): raise ctypes.WinError(ctypes.get_last_error())
+    if cm.CM_Locate_DevNodeW(ctypes.byref(root), None, 0) == 0: cm.CM_Reenumerate_DevNode(root, 0)
+    return bool(rb.value)
+
+def driver_do(action, inst):
+    """Draait met beheerdersrechten. Alleen voor bekende DMX-interfaces."""
+    u = UsbDevices()
+    try:
+        inst, key, d = u.find(inst)
+        if action == "awake":
+            if key not in SERIAL_IDS: raise OSError("This is not a known USB-DMX interface")
+            _dev_params(inst, AWAKE)
+            return not _restart_device(u, d)
+        if key not in UDMX_IDS: raise OSError("This is not a uDMX")
+        if action == "undo": return _uninstall(u, d)
+        if action != "install": raise OSError("Unknown action")
+        guid = [("DeviceInterfaceGUIDs", "m", [VIBE_GUID])]
+        if u.prop(d, 4).lower() != "winusb":
+            v = _winusb_driver(u, d)
+            if not v:
+                # De lijst hangt aan de apparaatklasse: eerst 'USB-apparaten' kiezen, net als Apparaatbeheer
+                u.s.SetupDiDestroyDriverInfoList(u.h, ctypes.byref(d), 1)
+                w = ctypes.create_unicode_buffer(WINUSB_CLASS)
+                if not u.s.SetupDiSetDeviceRegistryPropertyW(u.h, ctypes.byref(d), 8, w, ctypes.sizeof(w)): raise ctypes.WinError(ctypes.get_last_error())
+                v = _winusb_driver(u, d)
+            try:
+                if not v: raise OSError("Windows has no WinUSB driver available")
+                _dev_params(inst, guid + AWAKE)
+                nd, rb = ctypes.WinDLL("newdev", use_last_error=True), ctypes.c_int(0)
+                nd.DiInstallDevice.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_uint32, ctypes.c_void_p]
+                if not nd.DiInstallDevice(None, u.h, ctypes.byref(d), ctypes.byref(v), 0, ctypes.byref(rb)): raise ctypes.WinError(ctypes.get_last_error())
+            except Exception:
+                # Nooit een half geinstalleerd apparaat achterlaten: Windows kiest zelf weer de oude driver
+                try: _uninstall(u, d)
+                except Exception: pass
+                raise
+            if rb.value: return True
+        _dev_params(inst, guid + AWAKE)
+        return not _restart_device(u, d)
+    finally: u.close()
+
+def driver_main(args):
+    """VibeDMX.exe --usb-driver <actie> <apparaat> <resultaatbestand>"""
+    action, inst, path = args[:3]
+    if os.path.basename(path) != "usb_driver.json": return 2
+    try: r = {"ok": True, "reboot": bool(driver_do(action, inst))}
+    except Exception as e: r = {"ok": False, "error": str(e) or type(e).__name__}
+    with open(path, "w", encoding="utf-8") as f: json.dump(r, f)
+    return 0
+
+def driver_elevated(action, inst):
+    """Start zichzelf met beheerdersrechten (Windows vraagt om toestemming) en wacht op het resultaat."""
+    path = os.path.join(DATA_DIR, "usb_driver.json")
+    try: os.remove(path)
+    except OSError: pass
+    par = ["--usb-driver", action, inst, path]
+    if not getattr(sys, "frozen", False): par.insert(0, os.path.abspath(__file__))
+    x = _ShellExec(); x.cbSize = ctypes.sizeof(x)
+    x.fMask, x.lpVerb, x.lpFile, x.lpParameters, x.nShow = 0x40, "runas", sys.executable, subprocess.list2cmdline(par), 0
+    sh, k = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32")
+    sh.ShellExecuteExW.argtypes = [ctypes.c_void_p]
+    k.WaitForSingleObject.argtypes, k.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_uint32], [ctypes.c_void_p]
+    if not sh.ShellExecuteExW(ctypes.byref(x)):
+        return {"ok": False, "error": "You didn't give permission" if ctypes.get_last_error() == 1223 else "Windows couldn't start the driver setup"}
+    if x.hProcess:
+        done = k.WaitForSingleObject(x.hProcess, 180000) == 0
+        k.CloseHandle(x.hProcess)
+        if not done: return {"ok": False, "error": "Windows is taking too long. Restart your PC and look here again."}
+    try:
+        with open(path, encoding="utf-8") as f: return json.load(f)
+    except Exception: return {"ok": False, "error": "The driver setup stopped without a result"}
+
 class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
@@ -197,6 +388,7 @@ class Api:
         self._udmx_be, self._udmx_bad, self._udmx_try, self._udmx_n = "", 0.0, 0.0, 0
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
+        self._drv = {"busy": False, "msg": ""}
         self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
         self.data = self._read_disk_data()
@@ -877,6 +1069,45 @@ class Api:
             try: os.remove(new)
             except OSError: pass
 
+    def usb_list(self):
+        """USB-DMX-interfaces met hun huidige driver, voor Settings."""
+        try: return {"list": driver_list(), "error": ""}
+        except Exception as e:
+            log(f"Listing USB devices: {type(e).__name__}: {e}")
+            return {"list": [], "error": "Can't read the USB devices"}
+
+    def usb_driver(self, action, inst):
+        if self._drv.get("busy"): return
+        self._drv = {"busy": True, "msg": "Click Yes when Windows asks for permission..."}
+        threading.Thread(target=self._usb_driver, args=(action, inst), daemon=True).start()
+
+    def usb_driver_state(self): return dict(self._drv)
+
+    def _usb_driver(self, action, inst):
+        want, proto = self.want_id, self.want_proto
+        try:
+            # Eerst loslaten: Windows kan geen driver wisselen terwijl de interface in gebruik is
+            self.set_output("", "opendmx"); time.sleep(0.3)
+            r = driver_elevated(action, inst)
+            log(f"USB driver {action} {inst}: {r}")
+            m = re.match(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", inst, re.I)
+            if r.get("ok") and action != "awake" and m:
+                want = f"udmx:{'b1' if action == 'install' else 'b0'}:{int(m.group(1), 16)}:{int(m.group(2), 16)}"
+                try:
+                    import usb.backend.libusb1
+                    usb.backend.libusb1._lib_object = None
+                except Exception: pass
+                _backends.clear()
+                time.sleep(2)
+            ok = {"install": "Driver installed. The uDMX is connecting again.", "undo": "Driver removed. Windows is using its old driver again.", "awake": "Power saving is off for this interface."}.get(action, "")
+            msg = (ok if not r.get("reboot") else "Almost done: restart your PC to finish.") if r.get("ok") else "Not changed: " + str(r.get("error"))
+        except Exception as e:
+            log(f"USB driver {action}: {type(e).__name__}: {e}")
+            r, msg = {"ok": False}, "Something went wrong, see the log"
+        self._udmx_be = ""
+        if want: self.set_output(want, proto)
+        self._drv = {"busy": False, "ok": bool(r.get("ok")), "msg": msg}
+
     def open_link(self, what):
         try:
             if what == "download": webbrowser.open("https://github.com/luka577/VibeDMX")
@@ -897,6 +1128,9 @@ def _close_splash():
         pass
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 5 and sys.argv[1] == "--usb-driver":
+        _close_splash()
+        sys.exit(driver_main(sys.argv[2:]))
     b=getattr(sys,"_MEIPASS",os.path.dirname(os.path.abspath(__file__)))
     webview.create_window("VibeDMX Studio",os.path.join(b,"ui.html"),js_api=Api(),width=1180,height=740,background_color="#0f1117")
     webview.start()

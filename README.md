@@ -28,7 +28,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 3. Open **Fixture Studio**, search for your light, choose the same number of channels as on the light itself, and click **+ In show**.
 4. Set your light to the DMX address the app shows.
 
-**First time using uDMX?** Install the driver with [Zadig](https://zadig.akeo.ie): choose *Options > List All Devices*, select uDMX, pick `libusb-win32` and click *Install Driver*.
+**First time using uDMX?** Open **⚙️ Settings > USB driver**, choose your uDMX and click **Install driver**. This needs Windows 8 or newer. It uses the WinUSB driver that is already part of Windows. If that doesn't work, use [Zadig](https://zadig.akeo.ie): choose *Options > List All Devices*, select uDMX, pick `WinUSB` and click *Install Driver*.
 
 **Windows shows a warning?** The app isn't code-signed, so SmartScreen may block it. Click *More info > Run anyway*, or build it yourself from the source below.
 
