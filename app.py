@@ -1,4 +1,4 @@
-APP_VERSION = "v4.10.0"
+APP_VERSION = "v4.11.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -378,6 +378,32 @@ def driver_elevated(action, inst):
     try:
         with open(path, encoding="utf-8") as f: return json.load(f)
     except Exception: return {"ok": False, "error": "The driver setup stopped without a result"}
+
+class _OpenFile(ctypes.Structure):
+    _fields_ = [("lStructSize", ctypes.c_uint32), ("hwndOwner", ctypes.c_void_p), ("hInstance", ctypes.c_void_p), ("lpstrFilter", ctypes.c_void_p), ("lpstrCustomFilter", ctypes.c_void_p), ("nMaxCustFilter", ctypes.c_uint32), ("nFilterIndex", ctypes.c_uint32), ("lpstrFile", ctypes.c_void_p), ("nMaxFile", ctypes.c_uint32), ("lpstrFileTitle", ctypes.c_void_p), ("nMaxFileTitle", ctypes.c_uint32), ("lpstrInitialDir", ctypes.c_wchar_p), ("lpstrTitle", ctypes.c_wchar_p), ("Flags", ctypes.c_uint32), ("nFileOffset", ctypes.c_uint16), ("nFileExtension", ctypes.c_uint16), ("lpstrDefExt", ctypes.c_wchar_p), ("lCustData", ctypes.c_size_t), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", ctypes.c_wchar_p), ("pvReserved", ctypes.c_void_p), ("dwReserved", ctypes.c_uint32), ("FlagsEx", ctypes.c_uint32)]
+
+FILE_KINDS = {"backup": ("VibeDMX backup", "json"), "stage": ("VibeDMX stage", "vibestage")}
+
+def file_dialog(save, kind, name=""):
+    """Het gewone venster van Windows. Geeft een pad, "" bij annuleren, of een fout."""
+    label, ext = FILE_KINDS[kind]
+    try: ctypes.windll.ole32.CoInitializeEx(None, 2)
+    except Exception: pass
+    us, cd = ctypes.WinDLL("user32"), ctypes.WinDLL("comdlg32")
+    us.GetForegroundWindow.restype = ctypes.c_void_p
+    fn = cd.GetSaveFileNameW if save else cd.GetOpenFileNameW
+    fn.argtypes = [ctypes.c_void_p]
+    buf = ctypes.create_unicode_buffer(name, 2048)
+    flt = ctypes.create_unicode_buffer(f"{label} (*.{ext})\0*.{ext}\0All files (*.*)\0*.*\0")
+    o = _OpenFile(); o.lStructSize = ctypes.sizeof(o)
+    o.hwndOwner, o.lpstrFile, o.nMaxFile = us.GetForegroundWindow(), ctypes.addressof(buf), 2048
+    o.lpstrFilter, o.nFilterIndex, o.lpstrDefExt = ctypes.addressof(flt), 1, ext
+    o.lpstrTitle = ("Save " if save else "Open ") + label
+    o.Flags = 0x80000 | 0x8 | 0x4 | 0x800 | (0x2 if save else 0x1000)
+    if fn(ctypes.byref(o)): return buf.value
+    err = cd.CommDlgExtendedError()
+    if err: raise OSError(f"dialog error {err}")
+    return ""
 
 class Api:
     def __init__(self):
@@ -1107,6 +1133,43 @@ class Api:
         self._udmx_be = ""
         if want: self.set_output(want, proto)
         self._drv = {"busy": False, "ok": bool(r.get("ok")), "msg": msg}
+
+    def save_file(self, text, name, kind):
+        """Backup of stage opslaan op een plek die de gebruiker kiest."""
+        try:
+            try: path = file_dialog(True, kind, name)
+            except Exception as e:
+                # Geen venster mogelijk: dan in de map van VibeDMX, met de plek erbij
+                log(f"Save dialog: {type(e).__name__}: {e}")
+                path = os.path.join(DATA_DIR, name)
+            if not path: return {"ok": False, "cancel": True}
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f: f.write(text)
+            os.replace(tmp, path)
+            return {"ok": True, "path": path}
+        except Exception as e:
+            log(f"Saving file: {type(e).__name__}: {e}")
+            return {"ok": False, "error": "Can't save there. Choose another folder."}
+
+    def open_file(self, kind):
+        try:
+            path = file_dialog(False, kind)
+            if not path: return {"ok": False, "cancel": True}
+            if os.path.getsize(path) > 50000000: raise ValueError("too big")
+            with open(path, encoding="utf-8-sig") as f: return {"ok": True, "text": f.read(), "name": os.path.basename(path)}
+        except Exception as e:
+            log(f"Opening file: {type(e).__name__}: {e}")
+            return {"ok": False, "error": "Can't read this file"}
+
+    def keep_copy(self):
+        """Huidige gegevens apart zetten voordat een backup ze vervangt."""
+        try:
+            with self._file_lock:
+                with open(os.path.join(DATA_DIR, "before_restore.json"), "w", encoding="utf-8") as f: json.dump(self.data, f, indent=2)
+            return True
+        except Exception as e:
+            log(f"Copy before restore: {type(e).__name__}: {e}")
+            return False
 
     def open_link(self, what):
         try:
