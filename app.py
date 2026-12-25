@@ -1,4 +1,4 @@
-APP_VERSION = "v4.13.0"
+APP_VERSION = "v4.14.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -93,25 +93,26 @@ DEFAULT_DATA = {
     }
 }
 
-def extract_palette(img_bytes):
-    default_pal = list(((255, 20, 80), (0, 200, 255), (160, 0, 255)))
+def extract_palette(img_bytes, song=""):
+    default_pal = song_palette(song or "VibeDMX")
     if not HAS_PIL or not img_bytes: return default_pal
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB").resize((32, 32))
-    scored = list()
+    scored, total = list(), 0
     for count, (r, g, b) in img.getcolors(1024):
         mx, mn = max(r, g, b), min(r, g, b)
-        if mx > 40:
-            score = count * ((mx - mn) * 2.5 + mx * 0.2)
-            scale = 255.0 / mx
-            scored.append((score, (min(255, int(r * scale)), min(255, int(g * scale)), min(255, int(b * scale)))))
-    scored.sort(key=lambda x: x.__getitem__(0), reverse=True)
+        total += count
+        if mx > 45 and (mx - mn) > mx * 0.28:
+            # Lampen maken van pastel al snel wit: kleur wat voller maken
+            k = 255.0 / max(1, mx - mn * 0.75)
+            scored.append((count * ((mx - mn) * 2.5 + mx * 0.2), tuple(min(255, max(0, int((v - mn * 0.75) * k))) for v in (r, g, b))))
+    scored.sort(key=lambda x: x[0], reverse=True)
     pal = list()
-    for _, col in scored:
-        if all(sum(abs(a - b) for a, b in zip(col, existing)) > 140 for existing in pal):
-            pal.append(col)
-        if len(pal) == 3: break
-    while len(pal) < 3:
-        pal.append(default_pal.__getitem__(len(pal)))
+    for need in (170, 110):
+        for _, col in scored:
+            if len(pal) < 5 and all(sum(abs(p - q) for p, q in zip(col, e)) > need for e in pal): pal.append(col)
+    # Weinig kleur op de hoes: vul aan met kleuren die bij het liedje horen
+    for col in default_pal:
+        if len(pal) < 3 or (len(pal) < 4 and not scored): pal.append(tuple(col))
     return pal
 
 def post_token(data_dict):
@@ -132,7 +133,7 @@ def song_palette(song):
         x = int(255 * (1 - abs((d / 60.0) % 2 - 1)))
         return ((255, x, 0), (x, 255, 0), (0, 255, x), (0, x, 255), (x, 0, 255), (255, 0, x))[int(d // 60)]
     base = (h[0] * 256 + h[1]) % 360
-    return [hue(base), hue(base + 100 + h[2] % 40), hue(base + 220 + h[3] % 40)]
+    return [hue(base), hue(base + 100 + h[2] % 40), hue(base + 220 + h[3] % 40), hue(base + 40 + h[4] % 30)]
 
 def spotify_window():
     """Leest het liedje uit de titel van de Spotify-app op deze pc. Geeft (gevonden, speelt, liedje)."""
@@ -405,6 +406,219 @@ def file_dialog(save, kind, name=""):
     if err: raise OSError(f"dialog error {err}")
     return ""
 
+# ===== MUZIEK: tempo, energie en een lichtshow die telkens anders is =====
+class BeatTracker:
+    """Luistert mee: tempo, waar de tel valt, hoe druk het is en wanneer de drop komt."""
+    def __init__(self, rate=44100, block=1024):
+        self.fps, self.win = rate / float(block), np.hanning(block)
+        self.n = int(self.fps * 8)
+        self.env, self.kick, self.t = np.zeros(self.n), np.zeros(self.n), np.zeros(self.n)
+        self.prev, self.count, self.last_est = None, 0, 0.0
+        self.bpm, self.conf, self.beat0, self.cand = 0.0, 0.0, 0.0, (0.0, 0)
+        self.fast, self.slow, self.top = np.zeros(4), np.zeros(4), np.full(4, 1e-4)
+        self.bands, self.bass_s, self.low_since, self.drop = [0.0] * 4, 0.0, 0.0, 0.0
+        self.level, self.loud, self.peak, self.kick_at, self.kmax, self.amax = 1, 0.0, 1e-4, 0.0, 0.0, 0.0
+
+    LEAD = 0.035  # geluid komt via Windows iets later binnen dan je het hoort
+
+    def feed(self, data, now):
+        # zacht of hard afgespeeld maakt niet uit
+        self.amax = max(self.amax * (1 - 1 / (self.fps * 30)), float(np.abs(data).max()), 0.002)
+        m = np.abs(np.fft.rfft(data * self.win)) * (0.6 / self.amax)
+        b = np.array([m[1:6].mean(), m[6:24].mean(), m[24:120].mean(), m[120:400].mean()])
+        lg = np.log1p(m[1:200] * 8)
+        if self.prev is None: self.prev = lg
+        d = np.maximum(0, lg - self.prev); self.prev = lg
+        kick = float(d[:5].mean()); flux = kick + float(d[7:].mean()) * 0.35
+        self.env[:-1] = self.env[1:]; self.t[:-1] = self.t[1:]; self.kick[:-1] = self.kick[1:]
+        self.env[-1], self.kick[-1], self.t[-1] = flux, kick, now
+        self.count += 1
+        k = 1 / self.fps
+        self.top = np.maximum(self.top * (1 - k / 25), b)
+        rel = np.clip(b / self.top, 0, 1)
+        self.bands = [max(float(r), o * 0.86) for r, o in zip(rel, self.bands)]
+        self.fast += (rel - self.fast) * min(1, k / 0.9)
+        self.slow += (rel - self.slow) * min(1, k / 14)
+        # Drop: de bas was even weg en komt vol terug
+        bass, full = float(self.fast[0]), float(self.fast.mean())
+        if bass < 0.16:
+            if not self.low_since: self.low_since = now
+        elif self.low_since:
+            if now - self.low_since > 2.5 and bass > 0.24: self.drop, self.low_since = now, 0.0
+            elif now - self.low_since < 2.5: self.low_since = 0.0
+# Druk of rustig: hoe hard het nu is vergeleken met de rest van het liedje, en of er een kick is
+        rms = float(np.sqrt(np.mean(np.square(data))))
+        self.loud += (rms - self.loud) * min(1, k / 1.6)
+        if self.count > self.fps * 2: self.peak = max(self.peak * (1 - k / 90), self.loud)
+        self.kmax = max(self.kmax * (1 - k / 20), kick)
+        if kick > 0.25 and kick > self.kmax * 0.4: self.kick_at = now
+        q = self.loud / self.peak if self.peak > 0 else 0
+        self.level = 1 if self.count < self.fps * 5 else (0 if now - self.kick_at > 2.2 or q < 0.35 else (2 if q > 0.78 else 1))
+        if self.count > self.fps * 3 and now - self.last_est > 0.5:
+            self.last_est = now; self._estimate(now)
+
+    def _estimate(self, now):
+        L = min(self.count, self.n)
+        def clean(x):
+            x = x[-L:]; return np.maximum(x - np.convolve(x, np.ones(17) / 17, "same"), 0)
+        e, kk = clean(self.env), clean(self.kick)
+        # De kick zegt waar de tel valt; hi-hats zitten er vaak precies tussenin
+        has_kick = kk[-int(self.fps * 5):].max() > 0.25
+        if has_kick: e = kk + 0.15 * e
+        if e.sum() < 1e-3: return
+        f = np.fft.rfft(e - e.mean(), 2 * L); ac = np.fft.irfft(f * np.conj(f))[:L]
+        if ac[0] <= 0: return
+        ac = ac / ac[0]
+        grid = np.arange(72.0, 176.0, 0.5); lag = self.fps * 60 / grid
+        at = lambda x: np.interp(x, np.arange(L), ac)
+        score = at(lag) + 0.7 * at(2 * lag) + 0.5 * at(4 * lag) - 0.35 * at(1.5 * lag)
+        score = score * np.exp(-0.5 * (np.log2(grid / 124.0) / 0.55) ** 2)
+        i = int(np.argmax(score)); new, conf = float(grid[i]), float(score[i])
+        # fijner: een lange afstand (8 tellen) meet het tempo preciezer
+        fine = np.arange(new - 1.5, new + 1.5, 0.05); m8 = 8 if self.fps * 480 / new < L * 0.8 else 4
+        new = float(fine[int(np.argmax(at(self.fps * 60 / fine * m8) + at(self.fps * 60 / fine * (m8 // 2))))])
+        if conf < 0.18:
+            self.conf *= 0.9; return
+        if self.bpm and abs(new - self.bpm) / self.bpm < 0.03: self.bpm += (new - self.bpm) * 0.35; self.cand = (0.0, 0)
+        else:
+            c, n = self.cand
+            self.cand = (new, n + 1 if c and abs(new - c) / c < 0.03 else 1)
+            if not self.bpm or self.cand[1] >= 4: self.bpm, self.cand = new, (0.0, 0)
+        self.conf = min(1.0, conf)
+        # waar valt de tel?
+        per = 60 / self.bpm; tt = self.t[-L:]; ok = tt > now - 6
+        ph = ((tt[ok] / per) % 1.0) * 2 * np.pi; w = e[ok] ** 1.5
+        steps = np.arange(0, 1, 1 / 32.0)
+        kern = [float((w * np.exp(7 * (np.cos(ph - s * 2 * np.pi) - 1))).sum()) for s in steps]
+        off = float(steps[int(np.argmax(kern))]) * per
+        want = off + per * round((now - off) / per)
+        if self.beat0:
+            want -= self.LEAD
+            err = (want - self.beat0 + per / 2) % per - per / 2
+            self.beat0 += err * (0.5 if abs(err) < per * 0.2 else 1.0)
+        else: self.beat0 = want - self.LEAD
+
+class MusicShow:
+    """Kiest per stukje muziek een ander patroon, andere kleuren en een andere beweging."""
+    CALM = ["breathe", "wave", "solo", "drift"]
+    MID = ["pulse", "halves", "pingpong", "wave", "alternate", "stack", "pairs"]
+    HIGH = ["chase", "center", "alternate", "spectrum", "sparkle", "pingpong", "halves", "burst", "pairs"]
+    MOVES = {0: ["still", "slowsweep", "slowcircle"], 1: ["sweep", "circle", "fan", "nod", "pose"], 2: ["circle", "pose", "cross", "nod", "fig8", "fan"]}
+    NAMES = {"breathe": "Breathe", "wave": "Wave", "solo": "Solo", "drift": "Drift", "pulse": "Pulse", "halves": "Left / Right", "pingpong": "Ping-Pong", "alternate": "Odd / Even", "stack": "Stack Up", "pairs": "Pairs", "chase": "Chase", "center": "Center Out", "spectrum": "Spectrum", "sparkle": "Sparkle", "burst": "Burst", "drop": "DROP"}
+
+    def __init__(self, seed=None):
+        import random
+        self.r = random.Random(seed)
+        self.beat, self.next, self.next_move, self.t = 0.0, 0.0, 0.0, 0.0
+        self.hist, self.mhist, self.pairs = [], [], []
+        self.pat, self.move, self.level = "breathe", "still", 0
+        self.cols, self.pal = [(255, 0, 100), (0, 200, 255)], [(255, 0, 100), (0, 200, 255), (150, 0, 255)]
+        self.o, self.mo, self.flash, self.force = {"dir": 1, "div": 1.0, "order": 0, "w": 1, "salt": 1}, {"m": 1, "salt": 1}, -9.0, False
+        self.held = 0.0
+
+    def new_song(self, pal, song=""):
+        self.pal = [tuple(c) for c in pal]
+        self.pairs, self.force = [], True
+        self.r.seed(song + str(time.time()) if song else None)
+
+    def _pick(self, pool, hist, keep):
+        fresh = [p for p in pool if p not in hist[-keep:]] or [p for p in pool if p != (hist or [""])[-1]] or pool
+        p = self.r.choice(fresh); hist.append(p); del hist[:-12]
+        return p
+
+    def _change(self, every):
+        lv = self.level
+        self.pat = self._pick(self.MID if lv == 2 and self.r.random() < 0.3 else [self.CALM, self.MID, self.HIGH][lv], self.hist, 4)
+        n = len(self.pal); opts = [(a, b) for a in range(n) for b in range(n) if a != b]
+        opts = [o for o in opts if o not in self.pairs[-3:]] or opts
+        pr = self.r.choice(opts); self.pairs.append(pr)
+        self.cols = [self.pal[pr[0]], self.pal[pr[1]]]
+        self.o = {"dir": self.r.choice((-1, 1)), "div": self.r.choice({0: (0.25, 0.5), 1: (0.5, 1, 1), 2: (1, 1, 2)}[lv]), "order": self.r.choice((0, 0, 1, 2)), "w": self.r.choice((1, 1, 2)), "salt": self.r.random() * 99}
+        self.start = self.beat
+        # niet steeds even lang: een halve, hele of dubbele periode
+        self.next = self.beat - self.beat % 4 + self.r.choice((every / 2.0, every, every, every * 1.5))
+        if self.beat >= self.next_move or self.r.random() < 0.4: self._change_move(every)
+
+    def _change_move(self, every):
+        self.move = self._pick(self.MOVES[self.level], self.mhist, 2)
+        self.mo = {"m": self.r.choice((-1, 1)), "salt": self.r.random() * 99, "amp": self.r.uniform(0.6, 1.0)}
+        self.next_move = self.beat + every * self.r.choice((1, 1.5, 2))
+
+    @staticmethod
+    def _rnd(a, b):
+        x = __import__("math").sin(a * 127.1 + b * 311.7 + 7.3) * 43758.5453
+        return x - __import__("math").floor(x)
+
+    def step(self, now, bpm, beat_float, level, drop, style="auto", every=16):
+        """Schuift de tijd op. beat_float loopt door met de muziek mee."""
+        self.t, self.bpm = now, bpm
+        jump = beat_float < self.beat - 8 or beat_float > self.beat + 32
+        self.beat = beat_float
+        if jump: self.next = self.next_move = self.beat
+        lv = {"calm": 0, "party": max(1, level), "hard": 2}.get(style, level)
+        # pas wisselen als het echt rustiger of drukker is, niet bij elke hapering
+        if lv != self.level:
+            if not self.held: self.held = now
+            if now - self.held > (1.2 if lv > self.level else 2.5): self.level, self.held, self.force, self.next_move = lv, 0.0, True, 0.0
+        else: self.held = 0.0
+        if drop and style != "calm" and now - self.flash > 8:
+            self.flash, self.level, self.force = now, max(1, lv) if style == "calm" else 2, True
+        if self.force or self.beat >= self.next: self.force = False; self._change(every)
+
+    def lamps(self, xs, ys, bands):
+        """Geeft per lamp ((r,g,b), helderheid 0-1)."""
+        import math
+        n = len(xs); b, o = self.beat - getattr(self, "start", 0.0), self.o
+        if not n: return []
+        idx = sorted(range(n), key=lambda i: (xs[i], ys[i], i) if o["order"] == 0 else ((ys[i], xs[i], i) if o["order"] == 1 else i))
+        rank = [0] * n
+        for k, i in enumerate(idx): rank[i] = k
+        c0, c1 = self.cols; res = []
+        ph = self.beat % 1.0; hit = math.exp(-3.2 * ph); s = int(math.floor(b * o["div"])); sf = (b * o["div"]) % 1.0
+        mix = lambda a, z, k: tuple(int(p + (q - p) * k) for p, q in zip(a, z))
+        for i in range(n):
+            j = rank[i] if o["dir"] > 0 else n - 1 - rank[i]; u = j / float(max(1, n - 1)); mid = abs(u - 0.5) * 2; p = self.pat
+            if p == "breathe": q = 0.5 + 0.5 * math.sin(b * math.pi / 4 - u * 1.2); c, l = mix(c0, c1, 0.5 + 0.5 * math.sin(b * math.pi / 16 + u * 2)), 0.25 + 0.55 * q
+            elif p == "wave": q = 0.5 + 0.5 * math.sin((b * o["div"] / 2 - u) * 2 * math.pi); c, l = mix(c0, c1, q), 0.3 + 0.5 * q + 0.2 * hit * (self.level > 0)
+            elif p == "drift": c, l = mix(c0, c1, 0.5 + 0.5 * math.sin(b * math.pi / 8 + self._rnd(i, o["salt"]) * 6.3)), 0.35 + 0.35 * self._rnd(i, math.floor(b / 4) + o["salt"])
+            elif p == "solo": k = (s // 2) % n; q = 1.0 if k == j else (1 - sf if (s // 2 - 1) % n == j and s % 2 == 0 else 0.0); c, l = (c0 if (s // 2) % 2 else c1), max(0.06, q)
+            elif p == "pulse": c, l = (c0 if s % 8 < 4 else c1), 0.22 + 0.78 * hit
+            elif p == "halves": q = (u < 0.5) == (s % 2 == 0); c, l = (c0 if q else c1), (0.35 + 0.65 * hit) if q else 0.12
+            elif p == "alternate": q = (j + s) % 2 == 0; c, l = (c0 if q else c1), (0.45 + 0.55 * hit) if q else 0.3
+            elif p == "pairs": q = (j // 2 + s) % 2 == 0; c, l = (c0 if q else c1), 0.3 + 0.7 * hit if q else 0.0
+            elif p == "pingpong":
+                per = max(1, 2 * (n - 1)); k = s % per; k = k if k < n else per - k; q = max(0.0, 1 - abs(j - k) / float(o["w"] + 0.01)); c, l = mix(c1, c0, q), 0.18 + 0.82 * q
+            elif p == "chase": k = (s % n - j) % n; c, l = (c0 if (s // n) % 2 == 0 else c1), max(0.05, 1 - k * 0.38 - sf * 0.38)
+            elif p == "stack": k = s % (n + 4); c, l = (c0 if (s // (n + 4)) % 2 == 0 else c1), 1.0 if j < k and k <= n else (hit if k > n else 0.05)
+            elif p == "center": q = max(0.0, 1 - abs(sf * 1.4 - mid) * 2.0); c, l = mix(c0, c1, mid), max(0.1, q)
+            elif p == "spectrum": v = bands[min(3, int(u * 4))]; c, l = mix(c0, c1, u), 0.08 + 0.92 * v ** 1.4
+            elif p == "sparkle": q = self._rnd(i + 1, math.floor(self.beat * 4) + o["salt"]); c, l = ((255, 255, 255) if q > 0.86 else (c0 if q > 0.4 else c1)), (1.0 if q > 0.62 else 0.12 + 0.25 * hit)
+            else: q = self._rnd(i + 1, s + o["salt"]) < 0.5; c, l = (c0 if s % 2 else c1), (hit if q else 0.0) * 0.95 + 0.05
+            f = self.t - self.flash
+            if f < 0.9: k = max(0.0, 1 - f / 0.9); c, l = mix(c, (255, 255, 255), k), max(l, k)
+            res.append((c, max(0.0, min(1.0, l))))
+        return res
+
+    def moves(self, xs):
+        """Uitslag per moving head: (pan, tilt) van -1 tot 1 rond de thuispositie."""
+        import math
+        n, m, s, b, out = len(xs), self.move, self.mo, self.beat, []
+        amp = s.get("amp", 0.8)
+        for i in range(n):
+            u = i / float(max(1, n - 1)); side = -1 if u < 0.5 else 1; a = 2 * math.pi * b
+            if m == "still": x, y = 0.0, 0.05 * math.sin(a / 16)
+            elif m == "slowsweep": x, y = 0.6 * math.sin(a / 32 + u * 2), 0.2 * math.sin(a / 24)
+            elif m == "slowcircle": x, y = 0.5 * math.cos(a / 32 + u * 3), 0.4 * math.sin(a / 32 + u * 3)
+            elif m == "sweep": x, y = math.sin(a / 8 + u * 1.5 * s["m"]) * 0.9, 0.15 * math.sin(a / 4)
+            elif m == "circle": x, y = 0.7 * math.cos(a / 8 * s["m"] + u * 2 * math.pi), 0.6 * math.sin(a / 8 * s["m"] + u * 2 * math.pi)
+            elif m == "fan": q = 0.5 + 0.5 * math.sin(a / 8); x, y = (u - 0.5) * 2 * q * s["m"], 0.4 * q
+            elif m == "nod": x, y = side * 0.25, 0.7 * abs(math.sin(a / 4)) * s["m"]
+            elif m == "fig8": x, y = 0.7 * math.sin(a / 8 + u * 2), 0.6 * math.sin(a / 4 + u * 4)
+            elif m == "cross": q = 1 if int(b // 4) % 2 else -1; x, y = side * q * 0.8, 0.3
+            else: k = int(b // 4) + s["salt"]; x, y = (self._rnd(3, k) * 2 - 1) * (side if s["m"] > 0 else 1), (self._rnd(5, k) * 2 - 1) * 0.7
+            out.append((x * amp, y * amp))
+        return out
+
 class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
@@ -415,6 +629,7 @@ class Api:
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
         self._drv = {"busy": False, "msg": ""}
+        self.show, self.track, self._music, self._music_at, self._heard, self._mv = MusicShow(), BeatTracker() if HAS_AUDIO else None, {}, 0.0, 0.0, {}
         self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
         self.data = self._read_disk_data()
@@ -436,6 +651,7 @@ class Api:
         threading.Thread(target=self._watchdog, daemon=True).start()
         threading.Thread(target=self._spotify_and_media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
+        threading.Thread(target=self._audio_loop, daemon=True).start()
 
     def _cfg(self, key, default):
         s = self.data.get("settings")
@@ -570,25 +786,87 @@ class Api:
 
     def toggle_beat_sync(self):
         self.beat_sync = not self.beat_sync
+        self.show.force = True
         return self.beat_sync
 
     def get_sync_state(self):
-        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "dmx": list(self.dmx), "usb": self._status(), "active_id": self.active_id}
+        return {"track": self.track_title, "sync": self.beat_sync, "rgb": self.cur_rgb, "beat": round(self.beat_level, 2), "music": self._music_info(), "usb": self._status(), "active_id": self.active_id}
 
-    def _apply_beat_frame(self, r, g, b, dim_val, is_hit):
-        lib = self._get_full_lib()
+    def _music_info(self):
+        s, t = self.show, self.track
+        if not self.beat_sync: return None
+        heard = time.time() - self._heard < 1.5
+        return {"ov": {str(k): v for k, v in self._music.items()}, "bpm": round(t.bpm) if t and t.bpm else 0, "beat": round(s.beat, 3), "heard": heard, "name": s.NAMES.get("drop" if time.time() - s.flash < 1 else s.pat, s.pat), "level": s.level}
+
+    def music_next(self): self.show.force = True
+
+    @staticmethod
+    def _lamp_values(chs, rgb, lv, wheel=None, motor=0):
+        """Kanaalwaarden voor een kleur en helderheid (0-1): [(plek in de lamp, waarde)]."""
+        r, g, b = rgb
+        mx, mn = max(rgb), min(rgb)
+        out, dim = [], "Dimmer" in chs
+        k = 1.0 if dim else lv
+        white = 255 if mn > 190 else 0
+        if "Red/Purple" in chs:
+            # Lamp met drie vaste kleuren: de dichtstbijzijnde kiezen
+            if mx - mn < mx * 0.25: v = (255, 255, 255)
+            else:
+                h = (60 * (g - b) / (mx - mn)) % 360 if mx == r else (60 * (b - r) / (mx - mn) + 120 if mx == g else 60 * (r - g) / (mx - mn) + 240)
+                v = (255, 0, 0) if h < 15 or h >= 262 else ((0, 0, 255) if h < 75 else (0, 255, 0))
+            r, g, b = v
+        cmy = "Red" not in chs and "Cyan" in chs and "Magenta" in chs
+        m = {"Dimmer": 255 * lv, "Red": r * k, "Green": g * k, "Blue": b * k, "Red/Purple": r, "Green/Blue": g, "White/Orange": b, "White": white * k, "Strobe": 0, "Program": 0, "Mode": 0, "Amber": 0, "UV": 0, "Lime": 0, "Indigo": 0, "Motor": motor}
+        if cmy: m.update({"Cyan": 255 - r, "Magenta": 255 - g, "Yellow": 255 - b})
+        for i, c in enumerate(chs):
+            if c in m: out.append((i, int(m[c])))
+        for i, opts in (wheel or {}).items():
+            best = min([[0, "ffffff"]] + list(opts), key=lambda o: sum((int(o[1][q:q + 2], 16) - v) ** 2 for q, v in zip((0, 2, 4), (r, g, b))))
+            out.append((int(i), int(best[0])))
+        return out
+
+    def _music_lamps(self):
+        """Lampen die meedoen: geen rookmachines, en alleen de gekozen groep."""
+        lib, who, res = self._get_full_lib(), str(self._cfg("musWho", "all")), []
+        only = None
+        if who.startswith("grp:"):
+            try: only = set(self.data["groups"][int(who[4:])]["members"])
+            except Exception: only = None
+        fx = self.data.get("fixtures") or []
         for f, s in self._patched():
             chs = list(lib.get(f.get("type")) or ())
-            if f.get("type") == "BeamZ_JB90R":
-                self._set_ch(s, dim_val)
-                self._set_ch(s + 1, r if r > 80 else 0)
-                self._set_ch(s + 2, g if g > 80 else 0)
-                self._set_ch(s + 3, b if b > 80 else 0)
-                self._set_ch(s + 5, 220 if is_hit else 90)
-            else:
-                for role, val in (("Dimmer", dim_val), ("Red", r), ("Green", g), ("Blue", b), ("White", 0), ("Strobe", 0), ("Program", 0)):
-                    for i, c in enumerate(chs):
-                        if c == role: self._set_ch(s + i, val)
+            txt = " ".join([str(f.get("name")), str(f.get("type"))] + [str(c) for c in chs]).lower()
+            if not chs or any(w in txt for w in ("smoke", "fog", "haze", "rookmachine")): continue
+            if only is not None and not any(i in only and fx[i] is f for i in only if i < len(fx)): continue
+            res.append((f, s, chs))
+        return res
+
+    def _music_frame(self, now, beat, bpm, level, drop, dt):
+        L, info = self._music_lamps(), self.data.get("lib_info") or {}
+        num = lambda v, d: v if isinstance(v, (int, float)) and not isinstance(v, bool) else d
+        try: every = max(4, min(64, int(self._cfg("musEvery", 16))))
+        except (TypeError, ValueError): every = 16
+        self.show.step(now, bpm, beat, level, drop, self._cfg("musStyle", "auto"), every)
+        cols = self.show.lamps([num(f.get("x"), 0.5) for f, _, _ in L], [num(f.get("y"), 0.5) for f, _, _ in L], self.track.bands if self.track else [0.5] * 4)
+        ov, best = {}, 0.0
+        for (f, s, chs), (rgb, lv) in zip(L, cols):
+            for i, v in self._lamp_values(chs, rgb, lv, (info.get(f.get("type")) or {}).get("w"), 60 + 80 * self.show.level):
+                if s + i < 512: ov[s + i] = max(0, min(255, v))
+            if lv > best: best, self.cur_rgb = lv, list(rgb)
+        self.beat_level = best
+        if self._cfg("musMove", True):
+            M = sorted([q for q in L if "Pan" in q[2] and "Tilt" in q[2]], key=lambda q: num(q[0].get("x"), 0.5))
+            for (f, s, chs), (dx, dy) in zip(M, self.show.moves([0] * len(M))):
+                home, cur = f.get("home") or {}, self._mv.get(s)
+                want = [min(245, max(10, num(home.get("Pan"), 128) + dx * 42)), min(245, max(10, num(home.get("Tilt"), 128) + dy * 30))]
+                if cur is None: cur = [self.dmx[s + chs.index("Pan")] if s + chs.index("Pan") < 512 else 128, self.dmx[s + chs.index("Tilt")] if s + chs.index("Tilt") < 512 else 128]
+                # nooit sneller dan een echte moving head aankan
+                cur = [c + max(-v * dt, min(v * dt, w - c)) for c, w, v in zip(cur, want, (110, 150))]
+                self._mv[s] = cur
+                for role, v in (("Pan", cur[0]), ("Tilt", cur[1])):
+                    if role + " Fine" in chs: ov[s + chs.index(role)], ov[s + chs.index(role + " Fine")] = int(v), int((v % 1) * 255)
+                    else: ov[s + chs.index(role)] = int(round(v))
+        self._music, self._music_at = {k: v for k, v in ov.items() if k < 512}, time.time()
 
     def _api_current(self):
         """Vraagt Spotify wat er speelt. Geeft (speelt, liedje, albumhoes-url, resterende seconden) of None."""
@@ -632,16 +910,24 @@ class Api:
         self._api_next = now + (min(15, left + 1.5) if cur.get("is_playing") else 30)
         return bool(cur.get("is_playing")), song, art, left
 
-    def _set_palette(self, pal):
-        self.palette, self._col_idx = pal, 0
-        self.cur_rgb = list(pal[0])
-        if self.beat_sync: self._apply_beat_frame(*self.cur_rgb, 255, True)
+    def _set_palette(self, pal, song=""):
+        self.palette, self.cur_rgb = [tuple(c) for c in pal], list(pal[0])
+        self.show.new_song(self.palette, song)
+
+    def _free_art(self, song):
+        """Albumhoes zonder Spotify-login: zoekt artiest en titel op in de openbare iTunes-lijst."""
+        try:
+            q = urllib.parse.urlencode({"term": re.sub(r"\(.*?\)|\[.*?\]", "", song).replace(" - ", " "), "entity": "song", "limit": 1})
+            res = json.loads(urllib.request.urlopen("https://itunes.apple.com/search?" + q, timeout=5).read().decode("utf-8")).get("results") or []
+            url = str(res[0].get("artworkUrl100") or "").replace("http://", "https://") if res else ""
+            return self._art_palette(url, song) if url.startswith("https://") else None
+        except Exception as e: log(f"No album art found: {type(e).__name__}"); return None
 
     def _show_song(self, playing, song):
         self.track_title = ("🎵 " if playing else "⏸ ") + song + ("" if self.beat_sync else " (Turn on Music Beat Sync!)")
 
-    def _art_palette(self, url):
-        try: return extract_palette(urllib.request.urlopen(url, timeout=5).read())
+    def _art_palette(self, url, song=""):
+        try: return extract_palette(urllib.request.urlopen(url, timeout=5).read(), song)
         except Exception as e: log(f"Album art not loaded: {type(e).__name__}"); return None
 
     async def _media_song(self, want_art):
@@ -683,17 +969,20 @@ class Api:
                     self._show_song(playing, song)
                     if song != last:
                         last = song
-                        self._set_palette(extract_palette(art) if art else song_palette(song))
+                        self._set_palette(extract_palette(art, song) if art else song_palette(song), song)
                         art_at, art_tries = (0.0, 0) if art else (now + 2, 2)
-                    elif art_tries and now >= art_at and self.tok:
+                    elif art_tries and now >= art_at:
                         # Een keer per liedje de albumhoes ophalen voor de kleuren
                         art_tries -= 1; art_at = now + 6
-                        if now >= self._api_next or self._api_next - now <= 30 and not self._api_msg:
+                        if not self.tok or not art_tries:
+                            art_tries, pal = 0, self._free_art(song)
+                            if pal: self._set_palette(pal, song)
+                        elif now >= self._api_next or self._api_next - now <= 30 and not self._api_msg:
                             self._api_next = 0
                             r = self._api_current()
                             if r and r[1].split(" - ", 1)[-1].lower() == song.split(" - ", 1)[-1].lower() and r[2]:
-                                pal = self._art_palette(r[2])
-                                if pal: self._set_palette(pal)
+                                pal = self._art_palette(r[2], song)
+                                if pal: self._set_palette(pal, song)
                                 art_tries = 0
                 elif found: self.track_title = "⏸ Spotify is paused"
                 elif self.tok:
@@ -704,81 +993,65 @@ class Api:
                             self._show_song(playing, song)
                             if song != last:
                                 last = song
-                                self._set_palette((self._art_palette(url) if url else None) or song_palette(song))
+                                self._set_palette((self._art_palette(url, song) if url else None) or song_palette(song), song)
                         else: self.track_title = "⏸ Nothing playing on Spotify"
                     elif self._api_msg: self.track_title = self._api_msg
                 elif self._api_msg: self.track_title = self._api_msg
             except Exception as e: log(f"Music detection: {type(e).__name__}: {e}")
             time.sleep(1.0)
 
+    def _audio_loop(self):
+        """Luistert naar wat er op deze pc speelt. Los van het licht, zodat dat nooit stilvalt."""
+        if not HAS_AUDIO: return
+        orig_fs = np.fromstring
+        def safe_fs(s, dtype=float, count=-1, sep=""):
+            if sep == "": return np.frombuffer(s, dtype=dtype, count=count)
+            return orig_fs(s, dtype=dtype, count=count, sep=sep)
+        np.fromstring = safe_fs
+        while self.running:
+            if not self.beat_sync: time.sleep(0.2); continue
+            try:
+                quiet = time.time()
+                spk = sc.default_speaker()
+                mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
+                self.track = BeatTracker()
+                with mic.recorder(samplerate=44100, channels=1, blocksize=1024) as rec:
+                    while self.running and self.beat_sync:
+                        data = rec.record(numframes=1024).flatten()
+                        now = time.time()
+                        if len(data) != 1024: continue
+                        if float(np.abs(data).max()) > 0.0006:
+                            quiet = self._heard = now
+                            self.track.feed(data, now)
+                        # Lang stil: opnieuw openen, misschien is er een andere luidspreker gekozen
+                        elif now - quiet > 8: break
+            except Exception as e:
+                log(f"Audio capture interrupted: {type(e).__name__}: {e}")
+                time.sleep(2)
+
     def _beat_loop(self):
-        import math
-        from operator import itemgetter
-        if HAS_AUDIO:
-            orig_fs = np.fromstring
-            def safe_fs(s, dtype=float, count=-1, sep=""):
-                if sep == "": return np.frombuffer(s, dtype=dtype, count=count)
-                return orig_fs(s, dtype=dtype, count=count, sep=sep)
-            np.fromstring = safe_fs
-        avg, hit, audio_at = 0.002, 0.0, 0.0
+        beat, last = 0.0, time.time()
         while self.running:
             if not self.beat_sync:
-                self.beat_level = 0.0; time.sleep(0.1); continue
-            used_audio = False
-            if HAS_AUDIO and time.time() >= audio_at:
-                try:
-                    quiet = time.time()
-                    spk = sc.default_speaker()
-                    mic = sc.get_microphone(id=str(spk.id), include_loopback=True)
-                    with mic.recorder(samplerate=44100, channels=1, blocksize=1024) as rec:
-                        while self.running and self.beat_sync:
-                            data = rec.record(numframes=1024).flatten()
-                            rms = float(np.sqrt(np.mean(np.square(data))))
-                            now = time.time()
-                            if rms > 0.0004:
-                                used_audio, quiet = True, now
-                                fft = np.abs(np.fft.rfft(data))
-                                bass = float(np.mean(fft.take(range(1, 14))))
-                                avg = avg * 0.88 + bass * 0.12
-                                ratio = bass / max(avg, 1e-6)
-                                is_hit = ratio > 1.32 and (now - hit) > 0.20 and bass > 0.0012
-                                if is_hit:
-                                    hit = now
-                                    self._col_idx = (self._col_idx + 1) % len(self.palette)
-                                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
-                                dim = min(255, max(55, int(min(1.0, (ratio - 0.45) * 0.9) * 255)))
-                                self.beat_level = dim / 255.0
-                                r, g, b = self.cur_rgb
-                                self._apply_beat_frame(r, g, b, dim, is_hit)
-                            else:
-                                # Lang stil: opnieuw openen, misschien is er een andere luidspreker gekozen
-                                if now - quiet > 8: break
-                                is_hit = (now - hit) > 0.48
-                                if is_hit:
-                                    hit = now
-                                    self._col_idx = (self._col_idx + 1) % len(self.palette)
-                                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
-                                pulse = 0.5 + 0.5 * math.sin(now * 6.5)
-                                dim = int(85 + pulse * 170)
-                                self.beat_level = dim / 255.0
-                                r, g, b = self.cur_rgb
-                                self._apply_beat_frame(r, g, b, dim, is_hit)
-                except Exception as e:
-                    audio_at = time.time() + 2
-                    log(f"Audio capture interrupted: {type(e).__name__}: {e}")
-            if not used_audio and self.beat_sync:
-                now = time.time()
-                is_hit = (now - hit) > 0.48
-                if is_hit:
-                    hit = now
-                    self._col_idx = (self._col_idx + 1) % len(self.palette)
-                    self.cur_rgb = list(itemgetter(self._col_idx)(self.palette))
-                pulse = 0.5 + 0.5 * math.sin(now * 6.5)
-                dim = int(85 + pulse * 170)
-                self.beat_level = dim / 255.0
-                r, g, b = self.cur_rgb
-                self._apply_beat_frame(r, g, b, dim, is_hit)
-                time.sleep(0.05)
+                self.beat_level, self._music, self._mv = 0.0, {}, {}
+                time.sleep(0.1); last = time.time(); continue
+            try:
+                now = time.time(); dt = min(0.2, now - last); last = now
+                t = self.track; heard = t is not None and now - self._heard < 1.5
+                bpm = t.bpm if t is not None and t.bpm else 122.0
+                beat += dt * bpm / 60
+                if heard and t.bpm and t.beat0:
+                    # Klok zachtjes gelijk trekken met de echte tel
+                    err = ((now - t.beat0) * bpm / 60 - beat + 0.5) % 1.0 - 0.5
+                    beat += err * (0.12 if abs(err) < 0.25 else 0.35)
+                    level, drop = t.level, now - t.drop < 0.15
+                elif self.track_title.startswith("⏸"): level, drop = 0, False
+                # Muziek speelt ergens anders (bijvoorbeeld op je telefoon): rustig blijven afwisselen
+                else: level, drop = 1 + (int(beat // 32) % 3 == 2), False
+                self._music_frame(now, beat, bpm, level, drop, dt)
+            except Exception as e:
+                log(f"Music show: {type(e).__name__}: {e}"); time.sleep(0.5)
+            time.sleep(0.022)
 
     def scan_all(self):
         outs, ins = list(), list()
@@ -894,7 +1167,9 @@ class Api:
 
     def _build_frame(self):
         src = list(self.dmx)
-        if self._overlay and time.time() - self._ov_at < 1:
+        if self.beat_sync and time.time() - self._music_at < 2:
+            for c, v in self._music.items(): src[c] = v
+        if self._overlay and time.time() - self._ov_at < 2:
             for c, v in self._overlay.items(): src[c] = v
         lib = self._get_full_lib()
         scale_map = list((True,) * 512)
