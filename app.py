@@ -1,9 +1,8 @@
-APP_VERSION = "v4.1.1"
-import os, sys, io, ssl, json, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
+APP_VERSION = "v4.2.1"
+import os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
-ssl._create_default_https_context = ssl._create_unverified_context
 try: ctypes.windll.winmm.timeBeginPeriod(1)
 except: pass
 
@@ -37,6 +36,12 @@ DATA_DIR = os.path.join(os.getenv("APPDATA") or os.getcwd(), "VibeDMX")
 os.makedirs(DATA_DIR, exist_ok=True)
 PROJ = os.path.join(DATA_DIR, "vibedmx_data.json")
 TOK_FILE = os.path.join(DATA_DIR, "spotify_token.json")
+
+UPD_FILE = os.path.join(DATA_DIR, "update.json")
+UPD_API = "https://api.github.com/repos/luka577/VibeDMX/commits/main"
+UPD_RAW = "https://raw.githubusercontent.com/luka577/VibeDMX"
+
+def version_key(v): return tuple(int(x) for x in (re.findall(r"\d+", v) + ["0"] * 3)[:3])
 
 LOG_FILE = os.path.join(DATA_DIR, "vibedmx.log")
 _log_seen, _log_lock = {}, threading.Lock()
@@ -198,11 +203,20 @@ class Api:
         self.beat_level, self._col_idx, self._last_song, self._srv = 0.0, 0, "", None
         self._last_frame, self._retry_at, self._loop_at, self._sent_at, self._gen = None, 0.0, time.time(), 0.0, 0
         self._api_next, self._api_msg = 0.0, ""
-        log(f"VibeDMX {APP_VERSION} gestart")
+        self._upd, self._upd_ref = {"state": "idle", "pct": 0, "msg": ""}, "main"
+        # Laatst gekozen uitgang meteen weer verbinden
+        out, self._remembered = self._cfg("out", None), False
+        if self._cfg("remember", True) and isinstance(out, dict) and out.get("id"):
+            self.want_id, self.want_proto, self._remembered = str(out["id"]), out.get("proto") or "opendmx", True
+        log(f"VibeDMX {APP_VERSION} started")
         threading.Thread(target=self._dmx_loop, args=(0,), daemon=True).start()
         threading.Thread(target=self._watchdog, daemon=True).start()
         threading.Thread(target=self._spotify_and_media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
+
+    def _cfg(self, key, default):
+        s = self.data.get("settings")
+        return s.get(key, default) if isinstance(s, dict) else default
 
     def _set_ch(self, ch, val):
         if 0 <= ch < 512:
@@ -220,7 +234,7 @@ class Api:
         """Alle lampen met een geldig adres, als (lamp, eerste kanaal vanaf 0)."""
         for f in list(self.data.get("fixtures") or ()):
             try: s = int(f.get("start")) - 1
-            except Exception: log(f"Lamp met ongeldig adres overgeslagen: {f}"); continue
+            except Exception: log(f"Skipped a light with an invalid address: {f}"); continue
             if 0 <= s < 512: yield f, s
 
     def _read_disk_data(self):
@@ -295,7 +309,7 @@ class Api:
                 if code:
                     try:
                         api_ref.tok = post_token({"client_id": CID, "grant_type": "authorization_code", "code": code, "redirect_uri": REDIR, "code_verifier": verifier})
-                        api_ref.beat_sync = True
+                        if api_ref._cfg("beatConnect", True): api_ref.beat_sync = True
                         api_ref.track_title = "Spotify Connected!"
                         msg = b"<h1>Spotify Connected! You can close this tab.</h1>"
                     except Exception as e:
@@ -353,24 +367,24 @@ class Api:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 cur = json.loads(resp.read().decode("utf-8")) if resp.status == 200 else None
         except urllib.error.HTTPError as e:
-            log(f"Spotify antwoordt met fout {e.code}")
+            log(f"Spotify returned error {e.code}")
             if e.code == 429:
                 try: wait = max(5, int(e.headers.get("Retry-After") or 30))
                 except ValueError: wait = 30
                 self._api_next = now + wait
-                self._api_msg = f"Spotify vraagt {max(1, round(wait / 60))} min pauze. Open de Spotify-app op deze pc, dan werkt het wel"
+                self._api_msg = f"Spotify asks to wait {max(1, round(wait / 60))} min. Open the Spotify app on this PC to keep going"
             elif e.code == 401: self.tok["expires_at"], self._api_next = 0, now + 3
             elif e.code == 403:
                 self._api_next = now + 600
-                self._api_msg = "Dit account mag niet via de Spotify-koppeling. Open de Spotify-app op deze pc, dan werkt het wel"
+                self._api_msg = "This account isn't allowed to connect. Open the Spotify app on this PC instead"
             elif e.code == 400:
-                self.tok, self._api_msg = None, "Spotify-login verlopen: klik op Connect Spotify"
+                self.tok, self._api_msg = None, "Spotify login expired: click Connect Spotify"
                 try: os.remove(TOK_FILE)
                 except OSError: pass
             else: self._api_next = now + 30
             return None
         except Exception as e:
-            log(f"Spotify niet bereikbaar: {type(e).__name__}")
+            log(f"Spotify not reachable: {type(e).__name__}")
             self._api_next = now + 20
             return None
         item = (cur or {}).get("item") or {}
@@ -389,11 +403,11 @@ class Api:
         if self.beat_sync: self._apply_beat_frame(*self.cur_rgb, 255, True)
 
     def _show_song(self, playing, song):
-        self.track_title = ("🎵 " if playing else "⏸ ") + song + ("" if self.beat_sync else " (Klik Music Beat Sync: ON!)")
+        self.track_title = ("🎵 " if playing else "⏸ ") + song + ("" if self.beat_sync else " (Turn on Music Beat Sync!)")
 
     def _art_palette(self, url):
         try: return extract_palette(urllib.request.urlopen(url, timeout=5).read())
-        except Exception as e: log(f"Albumhoes niet geladen: {type(e).__name__}"); return None
+        except Exception as e: log(f"Album art not loaded: {type(e).__name__}"); return None
 
     async def _media_song(self, want_art):
         """Windows-mediabediening: werkt ook voor Spotify in de browser."""
@@ -422,14 +436,14 @@ class Api:
             try:
                 now, found, playing, song, art = time.time(), False, False, "", None
                 try: found, playing, song = spotify_window()
-                except Exception as e: log(f"Spotify-venster niet leesbaar: {type(e).__name__}")
+                except Exception as e: log(f"Can't read the Spotify window: {type(e).__name__}")
                 if not song and HAS_MEDIA and media_fail < 3:
                     try:
                         m = loop.run_until_complete(asyncio.wait_for(self._media_song(lambda s: s != last), 4))
                         media_fail = 0
                         if m: found = True; playing, song, art = m
                     except Exception as e:
-                        media_fail += 1; log(f"Windows-media niet beschikbaar: {type(e).__name__}: {e}")
+                        media_fail += 1; log(f"Windows media not available: {type(e).__name__}: {e}")
                 if song:
                     self._show_song(playing, song)
                     if song != last:
@@ -446,7 +460,7 @@ class Api:
                                 pal = self._art_palette(r[2])
                                 if pal: self._set_palette(pal)
                                 art_tries = 0
-                elif found: self.track_title = "⏸ Spotify staat op pauze"
+                elif found: self.track_title = "⏸ Spotify is paused"
                 elif self.tok:
                     r = self._api_current()
                     if r:
@@ -456,10 +470,10 @@ class Api:
                             if song != last:
                                 last = song
                                 self._set_palette((self._art_palette(url) if url else None) or song_palette(song))
-                        else: self.track_title = "⏸ Er speelt niets op Spotify"
+                        else: self.track_title = "⏸ Nothing playing on Spotify"
                     elif self._api_msg: self.track_title = self._api_msg
                 elif self._api_msg: self.track_title = self._api_msg
-            except Exception as e: log(f"Muziekherkenning: {type(e).__name__}: {e}")
+            except Exception as e: log(f"Music detection: {type(e).__name__}: {e}")
             time.sleep(1.0)
 
     def _beat_loop(self):
@@ -516,7 +530,7 @@ class Api:
                                 self._apply_beat_frame(r, g, b, dim, is_hit)
                 except Exception as e:
                     audio_at = time.time() + 2
-                    log(f"Geluid meten onderbroken: {type(e).__name__}: {e}")
+                    log(f"Audio capture interrupted: {type(e).__name__}: {e}")
             if not used_audio and self.beat_sync:
                 now = time.time()
                 is_hit = (now - hit) > 0.48
@@ -552,8 +566,9 @@ class Api:
                             seen.add(key)
                             dev_id = f"udmx:{bname}:{d.idVendor}:{d.idProduct}"
                             outs.append({"id": dev_id, "name": f"uDMX USB ({d.idVendor:04X}:{d.idProduct:04X})"})
-                            if not self.want_id and key in UDMX_IDS: self.want_id = dev_id
-                except Exception as e: log(f"USB zoeken: {type(e).__name__}: {e}")
+                            if key in UDMX_IDS and (not self.want_id or (self._remembered and self.out_type == "none")):
+                                self.want_id, self._remembered = dev_id, False
+                except Exception as e: log(f"USB scan: {type(e).__name__}: {e}")
         return {"outs": outs, "ins": ins, "active": self.active_id, "status": self.usb_status}
 
     def _close_handles(self):
@@ -595,12 +610,12 @@ class Api:
             except Exception as e: self.usb_status = f"COM Err: {e}"
 
     def set_output(self, dev_id, proto):
-        self.want_id, self.want_proto = dev_id or "", proto or "opendmx"
+        self.want_id, self.want_proto, self._remembered = dev_id or "", proto or "opendmx", False
         lock = self.usb_lock
-        if not lock.acquire(timeout=3): return "USB is bezig, een moment..."
+        if not lock.acquire(timeout=3): return "USB is busy, one moment..."
         try: self._open_device(self.want_id, self.want_proto)
         finally: lock.release()
-        log(f"Gekozen uitgang {self.want_id or 'geen'} ({self.want_proto}): {self.usb_status}")
+        log(f"Selected output {self.want_id or 'none'} ({self.want_proto}): {self.usb_status}")
         return self.usb_status
 
     def set_input(self, dev_id): return "Input ready"
@@ -649,17 +664,17 @@ class Api:
                     if self.want_id and self.out_type == "none" and time.time() >= self._retry_at:
                         self._retry_at = time.time() + 1
                         self._open_device(self.want_id, self.want_proto)
-                        log(f"Uitgang {self.want_id} ({self.want_proto}): {self.usb_status}")
+                        log(f"Output {self.want_id} ({self.want_proto}): {self.usb_status}")
                     if self.out_type != "none":
                         # Gaat er iets mis met de lampgegevens, dan blijft het laatste goede beeld staan
                         try: self._last_frame = self._build_frame()
-                        except Exception as e: log(f"DMX-beeld maken: {type(e).__name__}: {e}")
+                        except Exception as e: log(f"Building DMX frame: {type(e).__name__}: {e}")
                         self._send(self._last_frame or [0] * 512)
                         if gen != self._gen: return
                         fails, self._sent_at = 0, time.time()
             except Exception as e:
                 if gen != self._gen: return
-                log(f"DMX versturen ({self.out_type}): {type(e).__name__}: {e}")
+                log(f"Sending DMX ({self.out_type}): {type(e).__name__}: {e}")
                 fails += 1
                 if fails == 1: first = time.time()
                 # Net als QLC+ een enkele misser negeren; pas opnieuw verbinden als het echt stil blijft
@@ -675,12 +690,12 @@ class Api:
         while self.running:
             time.sleep(1)
             if time.time() - self._loop_at < 6: continue
-            log(f"DMX-lus hing vast ({self.out_type}), opnieuw gestart")
+            log(f"DMX loop was stuck ({self.out_type}), restarted")
             old = (self.out_ser, self.udmx_dev)
             self._gen += 1
             self.usb_lock = threading.Lock()
             self.out_ser, self.udmx_dev, self.out_type = None, None, "none"
-            self.usb_status = "USB hing vast - opnieuw verbinden..."
+            self.usb_status = "USB was stuck - reconnecting..."
             self._retry_at, self._loop_at = time.time() + 1, time.time()
             def drop(ser=old[0]):
                 try: ser and ser.close()
@@ -689,51 +704,132 @@ class Api:
             threading.Thread(target=self._dmx_loop, args=(self._gen,), daemon=True).start()
 
     def _status(self):
-        if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "Geen DMX-uitvoer! Controleer de USB-kabel"
+        if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "No DMX output! Check the USB cable"
         return self.usb_status
 
-    def check_update(self):
-        import urllib.request, re
-        try:
-            url = "https://raw.githubusercontent.com/luka577/VibeDMX/main/app.py?t=" + str(int(time.time()))
-            req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
-            txt = urllib.request.urlopen(req, timeout=3).read().decode("utf-8", errors="ignore")
-            m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', txt)
-            remote_v = m.group(1).strip() if m else ""
-            if remote_v and remote_v != APP_VERSION:
-                return {"update": True, "current": APP_VERSION, "latest": remote_v}
-        except:
-            pass
-        return {"update": False, "current": APP_VERSION, "latest": APP_VERSION}
+    def app_info(self):
+        """Versie en of er net een update is geinstalleerd."""
+        t = self._upd_try()
+        done = t.get("version") == APP_VERSION
+        if done:
+            try: os.remove(UPD_FILE)
+            except OSError: pass
+        return {"version": APP_VERSION, "updated": done, "folder": DATA_DIR, "spotify": bool(self.tok)}
 
-    def perform_update(self):
-        import urllib.request, subprocess
+    @staticmethod
+    def _upd_try():
         try:
-            if getattr(sys, "frozen", False):
-                exe_path = sys.executable
-                folder = os.path.dirname(exe_path)
-                new_exe = os.path.join(folder, "VibeDMX_update.exe")
-                dl_url = "https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe"
-                urllib.request.urlretrieve(dl_url, new_exe)
-                bat_path = os.path.join(folder, "do_update.bat")
-                bat_code = (
-                    "@echo off\n"
-                    "timeout /t 2 /nobreak >nul\n"
-                    f'move /y "{new_exe}" "{exe_path}" >nul\n'
-                    f'start "" "{exe_path}"\n'
-                    'del "%~f0"\n'
-                )
-                with open(bat_path, "w") as bf:
-                    bf.write(bat_code)
-                subprocess.Popen(["cmd", "/c", bat_path], creationflags=0x08000000)
-                threading.Timer(0.4, lambda: os._exit(0)).start()
-                return "Updating..."
-            else:
-                subprocess.run(["git", "pull", "origin", "main"], check=True)
-                threading.Timer(0.4, lambda: os.execv(sys.executable, [sys.executable] + sys.argv)).start()
-                return "Updated via Git! Restarting..."
+            with open(UPD_FILE) as f: t = json.load(f)
+            return t if isinstance(t, dict) else {}
+        except Exception: return {}
+
+    @staticmethod
+    def _curl(url, extra):
+        # Windows heeft zelf curl; dat gebruikt de certificaten van Windows
+        return subprocess.run(["curl.exe", "-fsSL", "--connect-timeout", "10", *extra, url], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000, check=True, timeout=600).stdout
+
+    def _get(self, url, head=0):
+        """Haalt een klein bestand op, altijd met certificaatcontrole."""
+        h = {"User-Agent": "VibeDMX", "Cache-Control": "no-cache"}
+        if head: h["Range"] = f"bytes=0-{head}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=8) as r: return r.read(head + 1 if head else 2000000)
+        except urllib.error.HTTPError: raise
+        except Exception: return self._curl(url, ["-r", f"0-{head}"] if head else [])
+
+    def check_update(self):
+        """Vergelijkt met GitHub. Onthoudt de exacte commit, zodat versienummer en .exe altijd bij elkaar horen."""
+        res = {"update": False, "current": APP_VERSION, "latest": APP_VERSION, "error": "", "tried": False}
+        try:
+            try: ref = json.loads(self._get(UPD_API).decode("utf-8"))["sha"]
+            except Exception: ref = "main"
+            m = re.search(r'APP_VERSION\s*=\s*["\'](v?[\d.]+)["\']', self._get(f"{UPD_RAW}/{ref}/app.py", 400).decode("utf-8", "ignore"))
+            if not m: raise ValueError("no version number found")
+            self._upd_ref, res["latest"] = ref, m.group(1)
+            res["update"] = version_key(m.group(1)) > version_key(APP_VERSION)
+            res["tried"] = self._upd_try().get("version") == m.group(1)
         except Exception as e:
-            return f"Update mislukt: {e}"
+            log(f"Update check failed: {type(e).__name__}: {e}")
+            res["error"] = "Can't reach GitHub. Check your internet connection."
+        return res
+
+    def get_update_state(self): return dict(self._upd)
+
+    def perform_update(self, version=""):
+        if self._upd["state"] in ("busy", "restart"): return dict(self._upd)
+        if not getattr(sys, "frozen", False):
+            self._upd = {"state": "error", "pct": 0, "msg": "You're running from source. Use git pull."}
+            return dict(self._upd)
+        self._upd = {"state": "busy", "pct": 0, "msg": "Downloading..."}
+        threading.Thread(target=self._update_job, args=(version,), daemon=True).start()
+        return dict(self._upd)
+
+    def _download(self, url, path):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "VibeDMX"}), timeout=20) as r, open(path, "wb") as f:
+                total, got = int(r.headers.get("Content-Length") or 0), 0
+                while True:
+                    part = r.read(262144)
+                    if not part: break
+                    f.write(part); got += len(part)
+                    if total: self._upd["pct"] = int(got * 100 / total)
+            if total and got != total: raise ValueError("download incomplete")
+        except (urllib.error.HTTPError, PermissionError, ValueError): raise
+        except Exception as e:
+            log(f"Downloading the update with Python failed ({type(e).__name__}), trying Windows")
+            self._curl(url, ["-o", path])
+
+    def _update_job(self, version):
+        exe = sys.executable
+        folder, name = os.path.split(exe)
+        new = os.path.join(folder, "VibeDMX_update.exe")
+        try:
+            self._download(f"{UPD_RAW}/{self._upd_ref}/VibeDMX.exe", new)
+            # Alleen een compleet programma mag het oude vervangen
+            with open(new, "rb") as f:
+                ok = f.read(2) == b"MZ"
+                f.seek(-4096, 2)
+                ok = ok and b"MEI\014\013\012\013\016" in f.read()
+            if not ok or os.path.getsize(new) < 1000000: raise ValueError("file is damaged")
+            with open(UPD_FILE, "w") as f: json.dump({"version": version}, f)
+            q = name.replace("%", "%%")
+            bat = os.path.join(folder, "do_update.bat")
+            with open(bat, "w", encoding="utf-8", newline="\r\n") as f:
+                f.write("\n".join((
+                    "@echo off", "chcp 65001 >nul", 'cd /d "%~dp0"', "set n=0", ":wait", "ping -n 3 127.0.0.1 >nul",
+                    'if exist "VibeDMX_oud.exe" del /f /q "VibeDMX_oud.exe"',
+                    f'ren "{q}" "VibeDMX_oud.exe"', f'if not exist "{q}" goto swap',
+                    "set /a n=n+1", "if %n% lss 20 goto wait", "goto run", ":swap",
+                    f'ren "VibeDMX_update.exe" "{q}"',
+                    f'if not exist "{q}" ren "VibeDMX_oud.exe" "{q}"',
+                    ":run", f'start "" "{q}"', 'del "%~f0"', "")))
+            # Zonder dit denkt de nieuwe .exe dat hij nog bij de oude hoort en start hij niet
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith("_PYI")}
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            with self._file_lock:
+                subprocess.Popen(["cmd", "/c", "do_update.bat"], cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+                self._upd = {"state": "restart", "pct": 100, "msg": "VibeDMX is restarting..."}
+                log(f"Update to {version} is ready")
+                time.sleep(1)
+                os._exit(0)
+        except Exception as e:
+            log(f"Update failed: {type(e).__name__}: {e}")
+            why = "Can't write to this folder. Move VibeDMX.exe to its own folder, for example in Documents." if isinstance(e, PermissionError) else "Download failed. Try again or download it manually."
+            self._upd = {"state": "error", "pct": 0, "msg": why}
+            try: os.remove(new)
+            except OSError: pass
+
+    def open_link(self, what):
+        try:
+            if what == "download": webbrowser.open("https://github.com/luka577/VibeDMX")
+            elif what == "folder": os.startfile(DATA_DIR)
+            elif what == "log": os.startfile(LOG_FILE)
+        except Exception as e: log(f"Opening failed: {type(e).__name__}")
+
+    def spotify_logout(self):
+        self.tok, self._api_msg, self.track_title = None, "", "Spotify disconnected"
+        try: os.remove(TOK_FILE)
+        except OSError: pass
 
 def _close_splash():
     try:

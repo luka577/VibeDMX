@@ -20,8 +20,6 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 
 ![Fixture library](docs/fixture-library.png)
 
-The app's interface is mostly in Dutch.
-
 ## Getting started
 
 1. Download `VibeDMX.exe` and start it.
@@ -33,7 +31,9 @@ The app's interface is mostly in Dutch.
 
 **Windows shows a warning?** The app isn't code-signed, so SmartScreen may block it. Click *More info > Run anyway*, or build it yourself from the source below.
 
-Your lights, scenes and shows are saved in `%APPDATA%\VibeDMX`. You can also export a backup in the **Fixture Library** tab.
+**Updates:** VibeDMX looks for a new version when it opens. Under **⚙️ Settings** you can choose to install updates automatically or turn this off.
+
+Your lights, scenes and shows are saved in `%APPDATA%\VibeDMX`. You can make or restore a backup under **⚙️ Settings**, where you'll also find the log file if something doesn't work.
 
 ## Build from source
 
