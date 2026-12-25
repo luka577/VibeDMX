@@ -11,7 +11,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **3D stage plan:** build your stage with trusses, decks, a DJ booth and speakers. Click a light to control it and see the beams live.
 - **Show builder:** put light, positions, effects and smoke on a timeline, accurate to 0.1 second.
 - **Aim points:** pick a spot on stage and let your moving heads shine on it.
-- **Fixture library:** almost 1,800 fixtures with their DMX modes, plus a builder for your own.
+- **Fixture library:** almost 1,800 fixtures with their DMX modes and a 3D model for every type of light, plus a builder for your own.
 - **Live FX:** color, movement and beam effects, optionally synced to the BPM.
 - **Music sync:** beat detection from your PC audio and colors from Spotify album art.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.

@@ -1,5 +1,5 @@
-APP_VERSION = "v4.2.1"
-import os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
+APP_VERSION = "v4.4.1"
+import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -173,17 +173,20 @@ def find_libusb0(name=None):
         if os.path.exists(path): return path
     return None
 
+_backends = dict()
 def get_backends():
-    res = list()
-    try:
-        b0 = usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()
-        if b0: res.append(("b0", b0))
-    except: pass
-    try:
-        b1 = libusb_package.get_libusb1_backend()
-        if b1: res.append(("b1", b1))
-    except: pass
-    return res
+    """USB drivers, one time loaded: libusb0 (b0) and libusb 1.0 / WinUSB (b1)."""
+    if "b0" not in _backends:
+        try:
+            b0 = usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()
+            if b0: _backends["b0"] = b0
+        except Exception: pass
+    if "b1" not in _backends:
+        try:
+            b1 = libusb_package.get_libusb1_backend()
+            if b1: _backends["b1"] = b1
+        except Exception: pass
+    return [(k, _backends[k]) for k in ("b0", "b1") if k in _backends]
 
 class Api:
     def __init__(self):
@@ -191,6 +194,7 @@ class Api:
         self.out_ser, self.udmx_dev, self.out_type, self.running = None, None, "none", True
         self.active_id, self.want_id, self.want_proto = "", "", "opendmx"
         self.usb_status = "Scanning..."
+        self._udmx_be, self._udmx_bad, self._udmx_try, self._udmx_n = "", 0.0, 0.0, 0
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
@@ -559,7 +563,7 @@ class Api:
             seen = set()
             for bname, be in get_backends():
                 try:
-                    for d in usb.core.find(find_all=True, backend=be):
+                    for d in list(usb.core.find(find_all=True, backend=be)):
                         key = (d.idVendor, d.idProduct)
                         if key in seen: continue
                         if key in UDMX_IDS or bname == "b0":
@@ -579,7 +583,7 @@ class Api:
         if self.udmx_dev:
             try: usb.util.dispose_resources(self.udmx_dev)
             except: pass
-        self.udmx_dev = None; self.out_type = "none"
+        self.udmx_dev = None; self.out_type = "none"; self._udmx_bad = 0.0
 
     def _open_device(self, dev_id, proto):
         self._close_handles()
@@ -587,17 +591,10 @@ class Api:
             self.active_id, self.usb_status = "", "No output"; return
         if dev_id.startswith("udmx:"):
             try:
-                _, bname, vid, pid = dev_id.split(":")
-                be = (usb.backend.libusb0.get_backend(find_library=find_libusb0) or usb.backend.libusb0.get_backend()) if bname == "b0" else libusb_package.get_libusb1_backend()
-                dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
-                if not dev: self.usb_status = "uDMX disconnected (waiting...)"; return
-                # Alleen instellen als dat nog niet gebeurd is: het zet de interface anders telkens terug
-                try: dev.get_active_configuration()
-                except Exception:
-                    try: dev.set_configuration()
-                    except Exception: pass
-                self.udmx_dev, self.out_type, self.active_id = dev, "udmx", dev_id
-                self.usb_status = "uDMX Locked & Stable"
+                bname, dev = self._find_udmx(dev_id)
+                if not dev: self.usb_status = "uDMX not found - check the USB cable"; return
+                self._use_udmx(bname, dev)
+                self.active_id = dev_id
             except Exception as e: self.usb_status = f"USB Err: {e}"
         elif dev_id.startswith("com:"):
             _, _, port = dev_id.partition(":")
@@ -608,6 +605,50 @@ class Api:
                 self.out_type, self.active_id = proto, dev_id
                 self.usb_status = f"Connected: {port}"
             except Exception as e: self.usb_status = f"COM Err: {e}"
+
+    def _find_udmx(self, dev_id, other=False):
+        """Zoekt de interface; met other=True eerst via de andere USB-driver."""
+        _, bname, vid, pid = dev_id.split(":")
+        first = self._udmx_be or bname
+        for name, be in sorted(get_backends(), key=lambda b: (b[0] == first) == other):
+            try: dev = usb.core.find(idVendor=int(vid), idProduct=int(pid), backend=be)
+            except Exception as e: log(f"USB search ({name}): {type(e).__name__}: {e}"); continue
+            if dev: return name, dev
+        return "", None
+
+    def _use_udmx(self, bname, dev):
+        if bname == "b0":
+            # libusb0 heeft een ingestelde configuratie nodig; alleen doen als die er nog niet is
+            try: dev.get_active_configuration()
+            except Exception:
+                try: dev.set_configuration()
+                except Exception: pass
+        self.udmx_dev, self.out_type, self._udmx_be = dev, "udmx", bname
+        self.usb_status = "uDMX Locked & Stable"
+
+    def _send_udmx(self, frame):
+        """Zelfde bericht als QLC+: altijd alle 512 kanalen. Een fout is geen reden om te stoppen."""
+        now = time.time()
+        try:
+            c = self.udmx_dev._ctx
+            c.managed_open()
+            c.backend.ctrl_transfer(c.handle, 0x40 if self._udmx_be == "b0" else 0x41, 2, 512, 0, array.array("B", frame), 500)
+            if self._udmx_bad and now - self._udmx_bad > 1: log(f"uDMX is back after {now - self._udmx_bad:.1f} s ({self._udmx_n} errors)")
+            self._udmx_bad, self._udmx_n, self._sent_at = 0.0, 0, time.time()
+            return
+        except Exception as e:
+            self._udmx_n += 1
+            log(f"uDMX write ({self._udmx_be}): {type(e).__name__}: {e}")
+        if not self._udmx_bad: self._udmx_bad = self._udmx_try = now
+        # Pas na 3 s zonder een enkel goed bericht opnieuw zoeken. Niet gevonden: gewoon blijven sturen.
+        if time.time() - self._udmx_try < 3: return
+        name, dev = self._find_udmx(self.want_id or self.active_id, True)
+        self._udmx_try = time.time()
+        if not dev: log("uDMX not found while reconnecting, still sending"); return
+        try: usb.util.dispose_resources(self.udmx_dev)
+        except Exception: pass
+        self._use_udmx(name, dev)
+        log(f"uDMX opened again ({name})")
 
     def set_output(self, dev_id, proto):
         self.want_id, self.want_proto, self._remembered = dev_id or "", proto or "opendmx", False
@@ -646,8 +687,7 @@ class Api:
 
     def _send(self, frame):
         if self.out_type == "udmx":
-            last_ch = next((i + 1 for i in range(511, 31, -1) if frame[i] > 0), 32)
-            self.udmx_dev.ctrl_transfer(0x40, 2, last_ch, 0, bytes(frame[:last_ch]), timeout=500)
+            self._send_udmx(frame)
         elif self.out_type == "enttec_pro":
             self.out_ser.write(bytes((0x7E, 6, 1, 2, 0)) + bytes(frame) + b"\xE7")
             # Wat de interface terugstuurt lezen we niet: weggooien, anders loopt de buffer vol
@@ -659,6 +699,7 @@ class Api:
     def _dmx_loop(self, gen):
         fails, first = 0, 0.0
         while self.running and gen == self._gen:
+            start = time.time()
             try:
                 with self.usb_lock:
                     if self.want_id and self.out_type == "none" and time.time() >= self._retry_at:
@@ -671,19 +712,20 @@ class Api:
                         except Exception as e: log(f"Building DMX frame: {type(e).__name__}: {e}")
                         self._send(self._last_frame or [0] * 512)
                         if gen != self._gen: return
-                        fails, self._sent_at = 0, time.time()
+                        fails = 0
+                        if self.out_type != "udmx": self._sent_at = time.time()
             except Exception as e:
                 if gen != self._gen: return
                 log(f"Sending DMX ({self.out_type}): {type(e).__name__}: {e}")
                 fails += 1
                 if fails == 1: first = time.time()
-                # Net als QLC+ een enkele misser negeren; pas opnieuw verbinden als het echt stil blijft
-                if fails >= (4 if self.out_type == "udmx" else 2) and time.time() - first > 0.8:
+                if fails >= 2 and time.time() - first > 0.8:
                     self._close_handles()
                     self.usb_status = "USB interrupted - auto-reconnecting..."
                     self._retry_at, fails = time.time() + 0.5, 0
             self._loop_at = time.time()
-            time.sleep(0.035)
+            # uDMX doet zelf al lang over een bericht: samen op ongeveer 30 beelden per seconde houden
+            time.sleep(max(0.005, 0.033 - (time.time() - start)) if self.out_type == "udmx" else 0.035)
 
     def _watchdog(self):
         """Hangt de DMX-lus vast in de driver, dan neemt een verse lus het over."""
@@ -704,7 +746,7 @@ class Api:
             threading.Thread(target=self._dmx_loop, args=(self._gen,), daemon=True).start()
 
     def _status(self):
-        if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "No DMX output! Check the USB cable"
+        if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "uDMX not responding, retrying..." if self.out_type == "udmx" else "No DMX output! Check the USB cable"
         return self.usb_status
 
     def app_info(self):
