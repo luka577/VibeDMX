@@ -1,3 +1,6 @@
+The fixture data in ui.html is converted from QLC+ (https://github.com/mcallegari/qlcplus)
+and was changed for VibeDMX. QLC+ is licensed under the Apache License 2.0:
+
 
                                  Apache License
                            Version 2.0, January 2004

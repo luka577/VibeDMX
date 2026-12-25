@@ -49,7 +49,3 @@ build.bat
 | `build.bat` | Builds `VibeDMX.exe` |
 
 The interface has to run on the old Windows browser engine too, so `ui.html` uses ES5 JavaScript only.
-
-## Credits
-
-The fixture library is converted from [QLC+](https://github.com/mcallegari/qlcplus), used under the Apache License 2.0. See [LICENSE-QLCplus.txt](LICENSE-QLCplus.txt).
