@@ -19,6 +19,9 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Music sync:** follows the tempo, energy and drops of any song on your PC, with colors from the album art. Patterns, colors and movement keep changing.
 - **Learns your songs:** play a song once from start to finish and VibeDMX remembers where the breaks and drops are. Next time it builds up to the drop.
 - **Playbacks:** 8 faders with cue lists, GO and Flash buttons, and a command line like `1 thru 4 at 50`.
+- **Program on your iPad:** scan the code in Settings and stand in front of the stage. Place trusses and lights, set home positions, make presets and scenes, and test your show, on a map or in 3D with your own room. Off by default, protected with a PIN, on your own Wi-Fi only.
+- **Presets:** 128 buttons for colors, positions, effects and complete looks, with fade, beat sync and auto mode. One click makes the first 32 for your own lights.
+- **Your own room in 3D:** open a LiDAR scan or 3D file (GLB, OBJ, PLY, STL, LAS, XYZ), or type the size. Your lights shine on the real walls.
 - **Gobos:** every gobo of your light as a button with its picture, plus shake, rotation and prism, for almost 450 lights. The pattern shows up in the 3D view.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
 - **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list. The command guide is under **⚙️ Settings** too.

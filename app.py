@@ -1,4 +1,4 @@
-APP_VERSION = "v4.16.0"
+APP_VERSION = "v4.19.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -610,7 +610,7 @@ def driver_elevated(action, inst):
 class _OpenFile(ctypes.Structure):
     _fields_ = [("lStructSize", ctypes.c_uint32), ("hwndOwner", ctypes.c_void_p), ("hInstance", ctypes.c_void_p), ("lpstrFilter", ctypes.c_void_p), ("lpstrCustomFilter", ctypes.c_void_p), ("nMaxCustFilter", ctypes.c_uint32), ("nFilterIndex", ctypes.c_uint32), ("lpstrFile", ctypes.c_void_p), ("nMaxFile", ctypes.c_uint32), ("lpstrFileTitle", ctypes.c_void_p), ("nMaxFileTitle", ctypes.c_uint32), ("lpstrInitialDir", ctypes.c_wchar_p), ("lpstrTitle", ctypes.c_wchar_p), ("Flags", ctypes.c_uint32), ("nFileOffset", ctypes.c_uint16), ("nFileExtension", ctypes.c_uint16), ("lpstrDefExt", ctypes.c_wchar_p), ("lCustData", ctypes.c_size_t), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", ctypes.c_wchar_p), ("pvReserved", ctypes.c_void_p), ("dwReserved", ctypes.c_uint32), ("FlagsEx", ctypes.c_uint32)]
 
-FILE_KINDS = {"backup": ("VibeDMX backup", "json"), "stage": ("VibeDMX stage", "vibestage")}
+FILE_KINDS = {"room": ("Room scan or 3D file", "glb;*.gltf;*.obj;*.ply;*.stl;*.las;*.xyz;*.pts;*.zip"), "backup": ("VibeDMX backup", "json"), "stage": ("VibeDMX stage", "vibestage")}
 
 def file_dialog(save, kind, name=""):
     """Het gewone venster van Windows. Geeft een pad, "" bij annuleren, of een fout."""
@@ -625,13 +625,670 @@ def file_dialog(save, kind, name=""):
     flt = ctypes.create_unicode_buffer(f"{label} (*.{ext})\0*.{ext}\0All files (*.*)\0*.*\0")
     o = _OpenFile(); o.lStructSize = ctypes.sizeof(o)
     o.hwndOwner, o.lpstrFile, o.nMaxFile = us.GetForegroundWindow(), ctypes.addressof(buf), 2048
-    o.lpstrFilter, o.nFilterIndex, o.lpstrDefExt = ctypes.addressof(flt), 1, ext
+    o.lpstrFilter, o.nFilterIndex, o.lpstrDefExt = ctypes.addressof(flt), 1, ext.split(";")[0]
     o.lpstrTitle = ("Save " if save else "Open ") + label
     o.Flags = 0x80000 | 0x8 | 0x4 | 0x800 | (0x2 if save else 0x1000)
     if fn(ctypes.byref(o)): return buf.value
     err = cd.CommDlgExtendedError()
     if err: raise OSError(f"dialog error {err}")
     return ""
+
+# ===== ZAAL: LiDAR-scan of 3D-bestand wordt een wolk van gekleurde punten =====
+ROOM_FILE = os.path.join(DATA_DIR, "room.json")
+class RoomError(Exception): pass
+
+ROOM_EXT = ("glb", "gltf", "obj", "ply", "stl", "las", "xyz", "pts", "txt", "csv", "zip")
+ROOM_MAX = 600000000
+
+class RoomReader:
+    """Leest een bestand en geeft (punten n x 3, kleuren n x 3 van 0-255 of None, welke as omhoog wijst)."""
+    SAMPLES = 260000
+
+    @classmethod
+    def read(cls, path):
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        if ext in ("usdz", "usd", "usdc"): raise RoomError("USDZ can't be opened. In your scan app, export as GLB, OBJ or PLY.")
+        if ext == "laz": raise RoomError("LAZ is compressed. Export as LAS, PLY or GLB.")
+        if ext == "e57": raise RoomError("E57 can't be opened. Export as PLY, LAS or GLB.")
+        if ext not in ROOM_EXT: raise RoomError("This file type can't be opened. Use GLB, OBJ, PLY, STL, LAS or XYZ.")
+        if os.path.getsize(path) > ROOM_MAX: raise RoomError("This file is too big (more than 600 MB). Export a smaller one.")
+        if ext == "zip": return cls.zipped(path)
+        return getattr(cls, {"glb": "gltf", "pts": "xyz", "txt": "xyz", "csv": "xyz"}.get(ext, ext))(path)
+
+    @classmethod
+    def zipped(cls, path):
+        import zipfile, tempfile, shutil
+        tmp = tempfile.mkdtemp(prefix="vibedmx_")
+        try:
+            with zipfile.ZipFile(path) as z:
+                fs = [i for i in z.infolist() if not i.is_dir()]
+                if sum(i.file_size for i in fs) > ROOM_MAX: raise RoomError("This file is too big (more than 600 MB). Export a smaller one.")
+                got = []
+                for i in fs:
+                    n = os.path.basename(i.filename.replace("\\", "/")); e = os.path.splitext(n)[1].lower().lstrip(".")
+                    if not n or n.startswith(".") or e not in ROOM_EXT + ("mtl", "jpg", "jpeg", "png", "bin") or e == "zip": continue
+                    with z.open(i) as s, open(os.path.join(tmp, n), "wb") as d: shutil.copyfileobj(s, d)
+                    if e in ("glb", "gltf", "obj", "ply", "stl", "las", "xyz", "pts"): got.append((i.file_size, os.path.join(tmp, n)))
+            if not got: raise RoomError("There is no 3D file in this ZIP.")
+            return cls.read(max(got)[1])
+        finally: shutil.rmtree(tmp, ignore_errors=True)
+
+    @staticmethod
+    def image(data):
+        if not HAS_PIL: return None
+        try:
+            im = Image.open(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data); im.draft("RGB", (1024, 1024)); im = im.convert("RGB")
+            if max(im.size) > 1024: im.thumbnail((1024, 1024))
+            return np.asarray(im)
+        except Exception: return None
+
+    @classmethod
+    def sample(cls, V, F, C=None, UV=None, FT=None, img=None, base=(190, 190, 190), n=None):
+        """Verdeelt punten eerlijk over alle vlakken."""
+        a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]; area = np.linalg.norm(np.cross(b - a, c - a), axis=1); area[~np.isfinite(area)] = 0; tot = area.sum()
+        if tot <= 0: return V, np.tile(np.array(base, float), (len(V), 1))
+        rng = np.random.RandomState(1); n = n or cls.SAMPLES; i = np.searchsorted(np.cumsum(area) / tot, rng.rand(n)).clip(0, len(F) - 1)
+        r1, r2 = np.sqrt(rng.rand(n)), rng.rand(n); w = np.stack([1 - r1, r1 * (1 - r2), r1 * r2], 1); mix = lambda A, T: (A[T[i]] * w[:, :, None]).sum(1)
+        P = mix(V, F)
+        if img is not None and UV is not None:
+            uv = mix(UV, F if FT is None else FT) % 1.0; h, k = img.shape[:2]
+            return P, img[(uv[:, 1] * (h - 1)).astype(int), (uv[:, 0] * (k - 1)).astype(int)].astype(float)
+        return P, mix(C, F) if C is not None else np.tile(np.array(base, float), (n, 1))
+
+    @classmethod
+    def join(cls, parts):
+        """Voegt losse stukken samen, elk met punten naar rato van de grootte."""
+        area = [float(np.linalg.norm(np.cross(p[0][p[1][:, 1]] - p[0][p[1][:, 0]], p[0][p[1][:, 2]] - p[0][p[1][:, 0]]), axis=1).sum()) for p in parts]; tot = sum(area)
+        if not parts or not tot > 0: raise RoomError("There are no surfaces in this file.")
+        out = [cls.sample(*p, n=max(3, int(cls.SAMPLES * a / tot))) for p, a in zip(parts, area) if a > 0]
+        return np.concatenate([o[0] for o in out]), np.concatenate([o[1] for o in out])
+
+    @classmethod
+    def obj(cls, path):
+        V, C, T, G, cur, mats, d = [], [], [], {}, "", {}, os.path.dirname(path)
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for ln in f:
+                if ln.startswith("v "):
+                    q = ln.split(); V.append((float(q[1]), float(q[2]), float(q[3])))
+                    if len(q) >= 7: C.append((float(q[4]), float(q[5]), float(q[6])))
+                elif ln.startswith("vt "): q = ln.split(); T.append((float(q[1]), 1 - float(q[2])))
+                elif ln.startswith("f "):
+                    q = [x.split("/") for x in ln.split()[1:]]; I = [int(x[0]) for x in q]; J = [int(x[1]) if len(x) > 1 and x[1] else 0 for x in q]; g = G.setdefault(cur, ([], []))
+                    I = [x - 1 if x > 0 else len(V) + x for x in I]; J = [x - 1 if x > 0 else (len(T) + x if x else 0) for x in J]
+                    for k in range(1, len(I) - 1): g[0].append((I[0], I[k], I[k + 1])); g[1].append((J[0], J[k], J[k + 1]))
+                elif ln.startswith("usemtl"): cur = ln[6:].strip()
+                elif ln.startswith("mtllib"): mats.update(cls.mtl(os.path.join(d, os.path.basename(ln[6:].strip().replace("\\", "/")))))
+        if not V: raise RoomError("There are no points in this file.")
+        V = np.array(V, float); C = np.array(C, float) * (255 if C and max(max(c) for c in C[:5000]) <= 1.001 else 1) if len(C) == len(V) else None
+        if not G: return V, C, "y"
+        T = np.array(T, float) if T else None; parts = []
+        for k, (F, FT) in G.items():
+            F = np.array(F); F = F.clip(0, len(V) - 1); base, img = mats.get(k, ((190, 190, 190), None)); ok = T is not None and img is not None
+            parts.append((V, F, C, T if ok else None, np.array(FT).clip(0, len(T) - 1) if ok else None, img if ok else None, base))
+        P, K = cls.join(parts); return P, K, "y"
+
+    @classmethod
+    def mtl(cls, path):
+        out, cur = {}, None
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for ln in f:
+                    q = ln.split()
+                    if not q: continue
+                    if q[0] == "newmtl": cur = ln[ln.index("newmtl") + 6:].strip(); out[cur] = ((190, 190, 190), None)
+                    elif q[0] == "Kd" and cur is not None: out[cur] = (tuple(float(x) * 255 for x in q[1:4]), out[cur][1])
+                    elif q[0] == "map_Kd" and cur is not None: out[cur] = (out[cur][0], cls.image(os.path.join(os.path.dirname(path), os.path.basename(q[-1].replace("\\", "/")))))
+        except (OSError, ValueError): pass
+        return out
+
+    @classmethod
+    def stl(cls, path):
+        with open(path, "rb") as f: b = f.read()
+        n = int.from_bytes(b[80:84], "little") if len(b) >= 84 else 0
+        if n and len(b) >= 84 + n * 50: V = np.frombuffer(b, np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]), n, 84)["v"].reshape(-1, 3).astype(float)
+        else: V = np.array([x.split()[1:4] for x in b.decode("ascii", "ignore").splitlines() if x.strip().startswith("vertex")], float)
+        if len(V) < 3: raise RoomError("There are no surfaces in this file.")
+        P, K = cls.sample(V, np.arange(len(V) // 3 * 3).reshape(-1, 3)); return P, K, "z"
+
+    @classmethod
+    def ply(cls, path):
+        ty = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "i2", "int16": "i2", "ushort": "u2", "uint16": "u2", "int": "i4", "int32": "i4", "uint": "u4", "uint32": "u4", "float": "f4", "float32": "f4", "double": "f8", "float64": "f8"}
+        with open(path, "rb") as f:
+            if f.readline().strip() != b"ply": raise RoomError("This is not a valid PLY file.")
+            els, fmt = [], ""
+            while True:
+                ln = f.readline()
+                if not ln: raise RoomError("This is not a valid PLY file.")
+                q = ln.decode("ascii", "ignore").split()
+                if not q: continue
+                if q[0] == "format": fmt = q[1]
+                elif q[0] == "element": els.append((q[1], int(q[2]), []))
+                elif q[0] == "property": els[-1][2].append(q[1:])
+                elif q[0] == "end_header": break
+            en = ">" if "big" in fmt else "<"; vert = face = None
+            for name, n, pr in els:
+                lst = [p for p in pr if p[0] == "list"]
+                if fmt == "ascii":
+                    rows = [f.readline().split() for _ in range(n)]
+                    if name == "vertex": A = np.array(rows, float); vert = {p[-1]: A[:, i] for i, p in enumerate(pr)}
+                    elif name == "face" and lst: face = [(r[1], r[k], r[k + 1]) for r in rows if len(r) > 3 for k in range(2, int(r[0]))]; face = np.array(face, float).astype(int) if face else None
+                elif not lst:
+                    dt = np.dtype([(p[-1], en + ty[p[0]]) for p in pr]); raw = f.read(dt.itemsize * n); A = np.frombuffer(raw, dt, len(raw) // dt.itemsize)
+                    if name == "vertex": vert = {k: A[k].astype(float) for k in dt.names}
+                elif name == "face" and n:
+                    # bijna altijd driehoeken: dan in een keer
+                    dt = np.dtype([x for i, p in enumerate(pr) for x in ([("n%d" % i, en + ty[p[1]]), ("l%d" % i, en + ty[p[2]], 3 if p[-1].startswith("vert") else 6)] if p[0] == "list" else [("s%d" % i, en + ty[p[0]])])]); raw = f.read(dt.itemsize * n); A = np.frombuffer(raw, dt, len(raw) // dt.itemsize); k = next(i for i, p in enumerate(pr) if p[0] == "list")
+                    if len(A) and (A["n%d" % k] == 3).all(): face = A["l%d" % k].astype(int)
+                    break
+                else: break
+        if not vert or "x" not in vert: raise RoomError("There are no points in this file.")
+        V = np.stack([vert["x"], vert["y"], vert["z"]], 1); C = None
+        for ks in (("red", "green", "blue"), ("r", "g", "b"), ("diffuse_red", "diffuse_green", "diffuse_blue")):
+            if ks[0] in vert: C = np.stack([vert[k] for k in ks], 1); C = C * 255 if C.max() <= 1.001 else C / 257 if C.max() > 255 else C; break
+        if C is None and "f_dc_0" in vert: C = (0.5 + 0.2821 * np.stack([vert["f_dc_%d" % k] for k in range(3)], 1)).clip(0, 1) * 255
+        if face is not None and len(face): P, K = cls.sample(V, face.clip(0, len(V) - 1), C); return P, K, "z"
+        return V, C, "z"
+
+    @classmethod
+    def xyz(cls, path):
+        rows, w = [], 0
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for ln in f:
+                q = ln.replace(",", " ").replace(";", " ").split()
+                if len(q) < 3: continue
+                try: r = [float(x) for x in q[:7]]
+                except ValueError: continue
+                if not w: w = len(r)
+                if len(r) == w: rows.append(r)
+                if len(rows) > 12000000: break
+        if len(rows) < 50: raise RoomError("There are no points in this file.")
+        A = np.array(rows); C = A[:, 4:7] if w >= 7 else A[:, 3:6] if w >= 6 else None
+        if C is not None: C = C * 255 if 0 <= C.min() and C.max() <= 1.001 else C if C.min() >= 0 and C.max() <= 255 else None
+        return A[:, :3], C, "z"
+
+    @classmethod
+    def las(cls, path):
+        with open(path, "rb") as f:
+            h = f.read(375)
+            if h[:4] != b"LASF": raise RoomError("This is not a valid LAS file.")
+            u = lambda o, n: int.from_bytes(h[o:o + n], "little"); fm, rl = h[104], u(105, 2)
+            if fm & 0x80: raise RoomError("LAZ is compressed. Export as LAS, PLY or GLB.")
+            n = u(107, 4) or (u(247, 8) if h[25] >= 4 else 0); S = np.frombuffer(h, "<f8", 6, 131); f.seek(u(96, 4)); raw = np.frombuffer(f.read(rl * n), np.uint8); raw = raw[:len(raw) // rl * rl].reshape(-1, rl)
+        if len(raw) > 4000000: raw = raw[::len(raw) // 4000000 + 1]
+        if not len(raw): raise RoomError("There are no points in this file.")
+        V = np.ascontiguousarray(raw[:, :12]).view("<i4").astype(float) * S[:3] + S[3:6]; o = {2: 20, 3: 28, 5: 28, 7: 30, 8: 30, 10: 30}.get(fm); C = None
+        if o and rl >= o + 6: C = np.ascontiguousarray(raw[:, o:o + 6]).view("<u2").astype(float); C = C / 257 if C.max() > 255 else C; C = C if C.max() > 0 else None
+        return V, C, "z"
+
+    @classmethod
+    def gltf(cls, path):
+        with open(path, "rb") as f: b = f.read()
+        d, blob = os.path.dirname(path), None
+        if b[:4] == b"glTF":
+            p, js = 12, None
+            while p + 8 <= len(b):
+                n, t = int.from_bytes(b[p:p + 4], "little"), b[p + 4:p + 8]
+                if t == b"JSON": js = b[p + 8:p + 8 + n]
+                elif t == b"BIN\0" and blob is None: blob = b[p + 8:p + 8 + n]
+                p += 8 + n
+            g = json.loads(js.decode("utf-8"))
+        else: g = json.loads(b.decode("utf-8"))
+        if any("draco" in x or "meshopt" in x for x in g.get("extensionsRequired", [])): raise RoomError("This GLB is compressed. Export without compression, or as OBJ or PLY.")
+        def uri(s):
+            if s.startswith("data:"): return base64.b64decode(s.split(",", 1)[1])
+            with open(os.path.join(d, os.path.basename(urllib.parse.unquote(s).replace("\\", "/"))), "rb") as f: return f.read()
+        buf = [uri(x["uri"]) if "uri" in x else blob for x in g.get("buffers", [])]
+        def view(i): v = g["bufferViews"][i]; o = v.get("byteOffset", 0); return buf[v["buffer"]][o:o + v["byteLength"]], v.get("byteStride", 0)
+        def acc(i):
+            a = g["accessors"][i]; dt = np.dtype({5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}[a["componentType"]]); k = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]; n = a["count"]
+            if "bufferView" not in a: return np.zeros((n, k))
+            raw, st = view(a["bufferView"]); raw = raw[a.get("byteOffset", 0):]; sz = dt.itemsize * k; st = st or sz
+            A = np.lib.stride_tricks.as_strided(np.frombuffer(raw, np.uint8), (n, sz), (st, 1)) if len(raw) >= st * (n - 1) + sz else np.zeros((n, sz), np.uint8)
+            A = np.ascontiguousarray(A).view(dt).reshape(n, k).astype(float)
+            return A / np.iinfo(dt).max if a.get("normalized") and dt.kind in "iu" else A
+        mats, parts, pts = {}, [], []
+        def mat(i):
+            if i not in mats:
+                m = g.get("materials", [])[i] if i is not None else {}; q = m.get("pbrMetallicRoughness", {}); img = None; t = q.get("baseColorTexture")
+                if t is not None:
+                    s = g["textures"][t["index"]].get("source")
+                    if s is not None: x = g["images"][s]; img = cls.image(view(x["bufferView"])[0] if "bufferView" in x else uri(x["uri"]))
+                mats[i] = (tuple(255 * max(0, c) ** (1 / 2.2) for c in q.get("baseColorFactor", [.5, .5, .5])[:3]), img)
+            return mats[i]
+        def walk(i, M, depth=0):
+            n = g["nodes"][i]
+            if "matrix" in n: L = np.array(n["matrix"], float).reshape(4, 4).T
+            else:
+                x, y, z, w = n.get("rotation", [0, 0, 0, 1]); R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+                L = np.eye(4); L[:3, :3] = R * np.array(n.get("scale", [1, 1, 1])); L[:3, 3] = n.get("translation", [0, 0, 0])
+            M = M @ L
+            if "mesh" in n:
+                for p in g["meshes"][n["mesh"]]["primitives"]:
+                    if "POSITION" not in p.get("attributes", {}): continue
+                    at = p["attributes"]; V = acc(at["POSITION"]) @ M[:3, :3].T + M[:3, 3]; C = acc(at["COLOR_0"])[:, :3] * 255 if "COLOR_0" in at else None
+                    if C is not None and C.max() > 256: C = C / 255
+                    if p.get("mode", 4) == 0: pts.append((V, C if C is not None else np.full((len(V), 3), 190.0))); continue
+                    if p.get("mode", 4) != 4: continue
+                    F = acc(p["indices"]).astype(int).ravel() if "indices" in p else np.arange(len(V)); F = F[:len(F) // 3 * 3].reshape(-1, 3).clip(0, len(V) - 1); base, img = mat(p.get("material"))
+                    if len(F): parts.append((V, F, C, acc(at["TEXCOORD_0"]) if img is not None and "TEXCOORD_0" in at else None, None, img if "TEXCOORD_0" in at else None, base))
+            if depth < 60:
+                for k in n.get("children", []): walk(k, M, depth + 1)
+        sc = g.get("scenes") or [{}]; roots = sc[g.get("scene", 0)].get("nodes")
+        if roots is None: kids = {k for n in g.get("nodes", []) for k in n.get("children", [])}; roots = [i for i in range(len(g.get("nodes", []))) if i not in kids]
+        for i in roots: walk(i, np.eye(4))
+        if parts: P, K = cls.join(parts)
+        elif pts: P, K = np.concatenate([p[0] for p in pts]), np.concatenate([p[1] for p in pts])
+        else: raise RoomError("There are no surfaces in this file.")
+        return P, K, "y"
+
+def room_build(P, C, up, count=20000):
+    """Zet de zaal recht: vloer op 0, muren langs de assen, in meters. Houdt ongeveer 'count' punten over."""
+    ok = np.isfinite(P).all(1); P = P[ok]; C = C[ok] if C is not None else None
+    if len(P) < 50: raise RoomError("There are no points in this file.")
+    if len(P) > 1500000: k = np.random.RandomState(2).choice(len(P), 1500000, False); P = P[k]; C = C[k] if C is not None else None
+    lo, hi = np.percentile(P, [0.3, 99.7], axis=0); m = (hi - lo) * 0.04 + 1e-9; k = ((P >= lo - m) & (P <= hi + m)).all(1); P = P[k]; C = C[k] if C is not None else None
+    lo, hi = P.min(0), P.max(0); ext = hi - lo
+    if (ext <= 0).sum() > 1: raise RoomError("This file is flat, there is no room in it.")
+    # omhoog = de as waarlangs veel punten in een paar platte lagen zitten, en waar de zaal het laagst is
+    def flat(a): h = np.histogram(P[:, a], 80)[0]; return np.sort(h)[-4:].sum() / len(P)
+    s = [flat(a) * (ext.max() / max(ext[a], 1e-9)) ** 0.5 for a in range(3)]; s[{"y": 1, "z": 2}[up]] *= 1.6; a = int(np.argmax([s[0] * 0.6, s[1], s[2]]))
+    P = {0: lambda q: np.stack([-q[:, 1], q[:, 0], q[:, 2]], 1), 1: lambda q: q, 2: lambda q: np.stack([q[:, 0], q[:, 2], -q[:, 1]], 1)}[a](P); P = P - P.min(0)
+    L = max(np.ptp(P[:, 0]), np.ptp(P[:, 2])); P = P * (0.001 if L > 1500 else 0.01 if L > 150 else 1.0)
+    # vloer: de drukste laag onderin
+    y = P[:, 1]; H = np.ptp(y); h, e = np.histogram(y, max(20, min(400, int(H / 0.05) + 1))); low = max(1, int(len(h) * 0.3)); f = int(np.argmax(h[:low])); P[:, 1] -= (e[f] + e[f + 1]) / 2
+    k = P[:, 1] > -0.25; P = P[k]; C = C[k] if C is not None else None
+    q = P[::max(1, len(P) // 20000)]; best = None
+    for g in range(0, 90):
+        c, s_ = np.cos(np.radians(g)), np.sin(np.radians(g)); x, z = q[:, 0] * c + q[:, 2] * s_, -q[:, 0] * s_ + q[:, 2] * c; w = np.ptp(np.percentile(x, [1, 99])) * np.ptp(np.percentile(z, [1, 99]))
+        if best is None or w < best[0] * 0.995: best = (w, c, s_)
+    _, c, s_ = best; P = np.stack([P[:, 0] * c + P[:, 2] * s_, P[:, 1], -P[:, 0] * s_ + P[:, 2] * c], 1)
+    if np.ptp(P[:, 0]) < np.ptp(P[:, 2]) * 0.999: P = np.stack([P[:, 2], P[:, 1], -P[:, 0]], 1)
+    lo, hi = np.percentile(P, 0.5, axis=0), np.percentile(P, 99.5, axis=0); P[:, 0] -= (lo[0] + hi[0]) / 2; P[:, 2] -= (lo[2] + hi[2]) / 2
+    if C is None: C = np.full((len(P), 3), 170.0)
+    C = C.clip(0, 255)
+    # gelijkmatig uitdunnen met blokjes
+    a_, b_ = 0.01, float(np.ptp(P, axis=0).max()); best = None
+    for _ in range(18):
+        v = (a_ * b_) ** 0.5; I = np.floor((P - P.min(0)) / v).astype(np.int64); M = int(I.max()) + 1; u, inv = np.unique((I[:, 0] * M + I[:, 1]) * M + I[:, 2], return_inverse=True)
+        if len(u) > count: a_ = v
+        else: b_, best = v, (inv.ravel(), len(u), v)
+        if best and best[1] > count * 0.85: break
+    inv, n, v = best; w = np.bincount(inv, minlength=n); avg = lambda A: np.stack([np.bincount(inv, A[:, i], n) / w for i in range(3)], 1); P, C = avg(P), avg(C)
+    size = [float(hi[0] - lo[0]), float(np.percentile(P[:, 1], 99.5)), float(hi[2] - lo[2])]
+    return {"n": int(n), "v": round(float(v), 3), "w": round(size[0], 2), "h": round(size[1], 2), "d": round(size[2], 2),
+            "p": base64.b64encode(np.round(P * 200).clip(-32000, 32000).astype("<i2").tobytes()).decode(), "c": base64.b64encode(np.round(C).astype(np.uint8).tobytes()).decode()}
+
+# ===== IPAD: kleine server op je eigen wifi, alleen aan als je hem zelf aanzet, met pincode =====
+def qr_matrix(text):
+    """QR-code (foutniveau L, versie 3 t/m 5) als lijst rijen met 0/1."""
+    b = text.encode(); ver, dc, ec = next(v for v in ((3, 55, 15), (4, 80, 20), (5, 108, 26)) if len(b) + 2 <= v[1]); n = 17 + 4 * ver
+    bits = "0100" + format(len(b), "08b") + "".join(format(x, "08b") for x in b) + "0000"; bits += "0" * (-len(bits) % 8)
+    D = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)][:dc]; k = 0
+    while len(D) < dc: D.append((0xEC, 0x11)[k % 2]); k += 1
+    E, L, x = [0] * 512, [0] * 256, 1
+    for i in range(255):
+        E[i] = x; L[x] = i; x <<= 1
+        if x > 255: x ^= 0x11D
+    for i in range(255, 512): E[i] = E[i - 255]
+    mul = lambda p, q: E[L[p] + L[q]] if p and q else 0
+    G = [1]
+    for i in range(ec):
+        H = [0] * (len(G) + 1)
+        for j, c in enumerate(G): H[j] ^= c; H[j + 1] ^= mul(c, E[i])
+        G = H
+    R = D + [0] * ec
+    for i in range(dc):
+        c = R[i]
+        if c:
+            for j, g in enumerate(G): R[i + j] ^= mul(g, c)
+    S = "".join(format(v, "08b") for v in D + R[dc:]) + "0" * 7
+    M = [[None] * n for _ in range(n)]
+    def put(r, c, v):
+        if 0 <= r < n and 0 <= c < n: M[r][c] = v
+    for r0, c0 in ((0, 0), (0, n - 7), (n - 7, 0)):
+        for r in range(-1, 8):
+            for c in range(-1, 8): put(r0 + r, c0 + c, int(0 <= r <= 6 and 0 <= c <= 6 and (r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4))))
+    p = n - 7
+    for r in range(-2, 3):
+        for c in range(-2, 3): M[p + r][p + c] = int(max(abs(r), abs(c)) != 1)
+    for i in range(8, n - 8): M[6][i] = M[i][6] = 1 - i % 2
+    f = 0b01000 << 10; g = f
+    for i in range(14, 9, -1):
+        if g >> i & 1: g ^= 0b10100110111 << (i - 10)
+    f = (f | g) ^ 0b101010000010010; F = [f >> i & 1 for i in range(15)]
+    for i in range(15):
+        v = F[i]; M[i if i < 6 else i + 1 if i < 8 else n - 15 + i][8] = v; M[8][n - 1 - i if i < 8 else 15 - i if i < 9 else 14 - i] = v
+    M[n - 8][8] = 1; i, up, c = 0, True, n - 1
+    while c > 0:
+        if c == 6: c -= 1
+        for r in (range(n - 1, -1, -1) if up else range(n)):
+            for q in (c, c - 1):
+                if M[r][q] is None: M[r][q] = int(S[i]) ^ int((r + q) % 2 == 0) if i < len(S) else int((r + q) % 2 == 0); i += 1
+        up = not up; c -= 2
+    return M
+
+class Remote:
+    PORTS, MAXCMD = (8088, 8089, 8090, 18088), 400
+    def __init__(self):
+        self.srv, self.port, self.pin, self.tokens, self.bad, self.cmds, self.last = None, 0, "", {}, {}, [], {}
+        self.cond, self.state, self.rev, self.n, self.err = threading.Condition(), ["{}", "{}"], [0, 0], 0, ""
+
+    @staticmethod
+    def addresses():
+        import socket
+        out = []
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); out.append(s.getsockname()[0]); s.close()
+        except OSError: pass
+        try: out += socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError: pass
+        return [a for a in dict.fromkeys(out) if Remote.home(a) and not a.startswith("127.")]
+
+    @staticmethod
+    def home(a):
+        """Alleen adressen van een eigen netwerk mogen erin."""
+        try: p = [int(x) for x in a.split(".")]
+        except ValueError: return False
+        return len(p) == 4 and (p[0] in (10, 127) or (p[0] == 192 and p[1] == 168) or (p[0] == 172 and 16 <= p[1] <= 31) or (p[0] == 169 and p[1] == 254))
+
+    def start(self):
+        if self.srv: return True
+        from http.server import ThreadingHTTPServer
+        me = self; self.pin = "%06d" % secrets.randbelow(1000000); self.tokens, self.bad, self.cmds, self.err, self.last = {}, {}, [], "", {}
+        class Server(ThreadingHTTPServer):
+            daemon_threads, allow_reuse_address = True, os.name != "nt"
+            def handle_error(self, *a): pass
+        class Handler(RemoteHandler): remote = me
+        for p in self.PORTS:
+            try: self.srv = Server(("0.0.0.0", p), Handler); self.port = p; break
+            except OSError: continue
+        if not self.srv: self.err = "No free port found. Restart your computer and try again."; return False
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True).start(); log("iPad control on, port %d" % self.port)
+        return True
+
+    def stop(self):
+        s, self.srv = self.srv, None; self.tokens, self.cmds, self.pin = {}, [], ""
+        with self.cond: self.cond.notify_all()
+        if s: threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start(); log("iPad control off")
+
+    def info(self):
+        if not self.srv: return {"on": False, "err": self.err}
+        a = self.addresses(); url = "http://%s:%d/" % (a[0], self.port) if a else ""; now = time.time()
+        return {"on": True, "pin": self.pin, "url": url, "more": ["http://%s:%d/" % (x, self.port) for x in a[1:4]], "qr": ["".join(map(str, r)) for r in qr_matrix(url + "#" + self.pin)] if url else [], "n": sum(now - t < 20 for t in self.tokens.values())}
+
+    def login(self, ip, pin):
+        """Geeft een sleutel, '' bij een foute pin, of None als er te vaak is geraden."""
+        now = time.time()
+        with self.cond:
+            b = [t for t in self.bad.get(ip, []) if now - t < 120]; al = sum(len([t for t in v if now - t < 120]) for v in self.bad.values())
+            if len(b) >= 5 or al >= 20: return None
+            if not self.pin or not secrets.compare_digest(str(pin).encode(), self.pin.encode()): self.bad[ip] = b + [now]; return ""
+            if len(self.tokens) >= 8: del self.tokens[min(self.tokens, key=self.tokens.get)]
+            k = secrets.token_urlsafe(24); self.tokens[k] = now; return k
+
+    def ok(self, k):
+        if self.srv and k and k in self.tokens: self.tokens[k] = time.time(); return True
+        return False
+
+    def add(self, L, key="", n=0):
+        with self.cond:
+            if n:
+                if n <= self.last.get(key, 0): return
+                self.last[key] = n
+            self.cmds = (self.cmds + [c for c in L if isinstance(c, dict)])[-self.MAXCMD:]
+
+    def sync(self, st, lv):
+        """De app geeft zijn stand door en haalt de opdrachten op."""
+        with self.cond:
+            for i, v in enumerate((st, lv)):
+                if v: self.state[i] = v; self.rev[i] += 1
+            if st or lv: self.cond.notify_all()
+            c, self.cmds = self.cmds, []
+        return {"c": c, "on": bool(self.srv), "n": sum(time.time() - t < 20 for t in self.tokens.values()) if self.tokens else 0}
+
+    def wait(self, a, b):
+        end = time.time() + 8
+        with self.cond:
+            while self.srv and self.rev == [a, b] and time.time() < end: self.cond.wait(max(0.01, end - time.time()))
+            r = list(self.rev); return '{"r":%s%s%s}' % (json.dumps(r), ',"s":' + self.state[0] if r[0] != a else "", ',"l":' + self.state[1] if r[1] != b else "")
+
+class RemoteHandler(BaseHTTPRequestHandler):
+    remote, protocol_version, timeout, server_version, sys_version = None, "HTTP/1.1", 30, "VibeDMX", ""
+    def log_message(self, *a): pass
+
+    def send(self, code, body, kind="application/json", frame=False):
+        b = body.encode("utf-8"); self.send_response(code)
+        for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(b))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "SAMEORIGIN" if frame else "DENY"), ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors %s" % ("'self'" if frame else "'none'"))): self.send_header(k, v)
+        self.end_headers(); self.wfile.write(b)
+
+    def fine(self):
+        """Eigen netwerk, en rechtstreeks via het adres van deze computer (dus niet via een andere website)."""
+        h = self.headers.get("Host", ""); ip = h.rsplit(":", 1)[0]; o = self.headers.get("Origin")
+        if self.remote.home(self.client_address[0]) and self.remote.home(ip) and h == "%s:%d" % (ip, self.remote.port) and (o is None or o == "http://" + h): return True
+        self.close_connection = True; self.send(403, '{"e":"no"}'); return False
+
+    def do_GET(self):
+        if not self.fine(): return
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/": return self.send(200, REMOTE_HTML, "text/html")
+        if u.path == "/3d":
+            try:
+                with open(os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "ui.html"), encoding="utf-8") as f: h = f.read()
+            except OSError: return self.send(404, "{}")
+            i = h.rindex("</body>"); return self.send(200, h[:i].replace("<head>", "<head><script>window.NOINTRO=1;</script>", 1) + "<script>" + VIEW3D_JS + "</script>" + h[i:], "text/html", True)
+        if u.path == "/room":
+            if not self.remote.ok(self.headers.get("X-Key")): return self.send(401, '{"e":"pin"}')
+            try:
+                with open(ROOM_FILE, encoding="utf-8") as f: return self.send(200, f.read())
+            except OSError: return self.send(404, "{}")
+        if u.path == "/s":
+            if not self.remote.ok(self.headers.get("X-Key")): return self.send(401, '{"e":"pin"}')
+            q = urllib.parse.parse_qs(u.query)
+            try: a, b = int(q["a"][0]), int(q["b"][0])
+            except (KeyError, ValueError): a = b = -1
+            return self.send(200, self.remote.wait(a, b))
+        self.send(404, '{"e":"no"}')
+
+    def do_POST(self):
+        if not self.fine(): return
+        try: n = int(self.headers.get("Content-Length") or 0)
+        except ValueError: n = -1
+        if not 0 <= n <= 60000: self.close_connection = True; return self.send(413, '{"e":"big"}')
+        try: d = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError: return self.send(400, '{"e":"bad"}')
+        if self.path == "/login":
+            k = self.remote.login(self.client_address[0], d.get("pin", "") if isinstance(d, dict) else "")
+            return self.send(200, json.dumps({"k": k})) if k else self.send(429 if k is None else 401, '{"e":"%s"}' % ("wait" if k is None else "pin"))
+        if self.path == "/c":
+            if not self.remote.ok(self.headers.get("X-Key")): return self.send(401, '{"e":"pin"}')
+            if isinstance(d, list): d = {"c": d}
+            if isinstance(d, dict) and isinstance(d.get("c"), list): self.remote.add(d["c"][:200], self.headers.get("X-Key"), d["n"] if type(d.get("n")) is int else 0)
+            return self.send(200, "{}")
+        self.send(404, '{"e":"no"}')
+
+VIEW3D_JS = r'''/* 3D-beeld op de iPad: dezelfde tekencode als de app, maar alleen het beeld en eigen vingerbediening */
+(function(){var I=document.getElementById("intro");if(I)I.style.display="none";var cv=document.getElementById("stageCv"),st=document.createElement("style"),lay=document.createElement("div"),K=Math.min(1.5,Math.max(1,window.devicePixelRatio||1)),P=window.parent,on=false,types="",F={},drag=null,last=0;
+st.textContent="html,body{margin:0;height:100%;overflow:hidden;background:#0b0f19}body>*{display:none !important}body>#v3,body>#v3l{display:block !important}#v3{position:fixed;left:0;top:0;width:100%;height:100%}#v3l{position:fixed;left:0;top:0;right:0;bottom:0;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}";document.head.appendChild(st);
+/* het canvas hoort nu rechtstreeks bij de pagina */
+document.body.appendChild(cv);cv.style.cssText="";cv.className="";lay.id="v3l";document.body.appendChild(lay);cv.id="v3";var by=document.getElementById;document.getElementById=function(i){return i==="stageCv"?cv:by.call(document,i);};
+stResize=function(){var w=Math.round(window.innerWidth*K),h=Math.round(window.innerHeight*K);if(w<50||h<50)return;if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;S3.w=w;S3.h=h;S3.dirty=true;}};stActive=function(){return on;};stPanel=function(){};stVals=function(){};updateSwatches=function(){};handles=function(){return [];};save=function(){};push=function(){};
+var c=cv.getContext("2d"),ft=c.fillText;c.fillText=function(t,x,y){this.save();this.translate(x,y);this.scale(K*1.1,K*1.1);ft.call(this,t,0,0);this.restore();};
+/* waar op vloer, podium of muur wijst je vinger? */
+function hit(m){setCam();var o=S3.cam,d=rayDir(m[0],m[1]),t=trace(o,d).t,b=RM.b,w=RM.w,i,L=[];if(rmOn()){var n=[o[0]>b[3]-0.6,o[0]<b[0]+0.6,o[2]>b[5]-0.6,o[2]<b[2]+0.6,o[1]>b[4]-0.4],cut=b[1]+(b[4]-b[1])*rmSet().cut/100;for(i=0;i<w.length;i+=3){var x=w[i],y=w[i+1],z=w[i+2];if(y<0.12||y>cut||(n[0]&&x>b[3]-0.45)||(n[1]&&x<b[0]+0.45)||(n[2]&&z>b[5]-0.45)||(n[3]&&z<b[2]+0.45)||(n[4]&&y>b[4]-0.45))continue;x-=o[0];y-=o[1];z-=o[2];var s=x*d[0]+y*d[1]+z*d[2],q=x*x+y*y+z*z-s*s;if(s>0.6&&q<0.05)L.push(s);}L.sort(function(a,e){return a-e;});if(L.length>1&&L[1]<t)t=L[1];}
+if(!(t<200))return null;var p=vadd(o,d,t);return Math.abs(p[0])>40||Math.abs(p[2])>40?null:p;}
+function pos(e){return [e.clientX*K,e.clientY*K];}
+function obj(h){return h.k==="f"?data.fixtures[h.id]:h.k==="i"?itemById(h.id):tgById(h.id);}
+/* ruimer dan met een muis: een vinger is dik */
+function pk(m){setCam();var b=24*K,h=null,i,j,k,p,q,d;for(i=0;i<data.fixtures.length;i++){p=data.fixtures[i];p=proj([wx(p),fy(p),wz(p)]);if(p&&(d=segDist(m,p,p))<b){b=d;h={k:"f",id:i};}}if(h)return h;b=20*K;targets().forEach(function(t){p=proj(tgPos(t));if(p&&(d=segDist(m,p,p))<b){b=d;h={k:"p",id:t.id};}});if(h)return h;b=16*K;data.stage_items.forEach(function(o){if(o.type!=="truss")return;q=trussPaths(o);for(j=0;j<q.length;j++)for(k=1;k<q[j].pts.length;k++){var u=proj(q[j].pts[k-1]),v=proj(q[j].pts[k]);if(u&&v&&(d=segDist(m,u,v))<b){b=d;h={k:"i",id:o.id};}}});if(h)return h;p=pick(m);return p?{k:p.k==="t"?"p":p.k,id:p.id}:null;}
+function fitV(){S3.dist=clamp(S3.dist*Math.max(0.85,1.25*window.innerHeight/Math.max(1,window.innerWidth)),4,110);}
+/* gekozen ding blijft sleepbaar, ook als er een lamp voor hangt */
+function same(a,b){return a&&b&&a.k===b.k&&a.id===b.id;}
+lay.onpointerdown=function(e){e.preventDefault();lay.setPointerCapture(e.pointerId);F[e.pointerId]=pos(e);var ks=Object.keys(F);if(ks.length===2){var a=F[ks[0]],b=F[ks[1]];drag={k:"zoom",l:Math.sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1])),d:S3.dist,x:(a[0]+b[0])/2,y:(a[1]+b[1])/2,yaw:S3.yaw,pitch:S3.pitch};return;}if(ks.length>2)return;var m=pos(e),h=pk(m),o=null,p,s;drag={k:"tap",m:m,h:h,yaw:S3.yaw,pitch:S3.pitch,w:"orbit"};
+if(SC.mode==="ctrl"){if(SC.aim){p=proj(SC.aim);if(p&&segDist(m,p,p)<30*K)drag.w="aim";}}else{s=S3.sel?{k:S3.sel.k==="t"?"p":S3.sel.k,id:S3.sel.id}:null;if(s&&!same(s,h)){o=obj(s);if(o&&s.k==="i"){if(o.type==="truss"){trussPaths(o).forEach(function(q){for(var i=1;i<q.pts.length;i++){var a=proj(q.pts[i-1]),b=proj(q.pts[i]);if(a&&b&&segDist(m,a,b)<16*K)drag.g=s;}});}}}if(!drag.g)drag.g=h;if(drag.g){drag.w="move";o=obj(drag.g);drag.y=drag.g.k==="f"?fy(o):o.h||0;p=hitPlane(m[0],m[1],[0,drag.y,0],[0,1,0]);if(p)drag.o=[wx(o)-p[0],wz(o)-p[2]];else drag.w="orbit";}}};
+lay.onpointermove=function(e){if(!F[e.pointerId]||!drag)return;F[e.pointerId]=pos(e);var ks=Object.keys(F),m=pos(e),p;if(drag.k==="zoom"){if(ks.length<2)return;var a=F[ks[0]],b=F[ks[1]],l=Math.sqrt((a[0]-b[0])*(a[0]-b[0])+(a[1]-b[1])*(a[1]-b[1]));S3.dist=clamp(drag.d*drag.l/Math.max(20,l),3,110);S3.yaw=drag.yaw-((a[0]+b[0])/2-drag.x)*0.004/K;S3.pitch=clamp(drag.pitch+((a[1]+b[1])/2-drag.y)*0.004/K,-0.1,1.56);S3.dirty=true;return;}
+if(drag.k==="tap"){if(Math.abs(m[0]-drag.m[0])+Math.abs(m[1]-drag.m[1])<9*K)return;drag.k="drag";if(drag.w==="move"&&P.v3pick)P.v3pick(drag.g,null);}
+if(drag.w==="orbit"){S3.yaw=drag.yaw-(m[0]-drag.m[0])*0.006/K;S3.pitch=clamp(drag.pitch+(m[1]-drag.m[1])*0.006/K,-0.1,1.56);S3.dirty=true;}
+else if(drag.w==="aim"){p=hit(m);if(p&&P.v3aim)P.v3aim(p);}
+else if(drag.w==="move"){setCam();p=hitPlane(m[0],m[1],[0,drag.y,0],[0,1,0]);if(!p)return;var s=stSize(),x=clamp(p[0]+drag.o[0],-s.w/2,s.w/2),z=clamp(p[2]+drag.o[1],-s.d/2,s.d/2),o=obj(drag.g);if(drag.g.k!=="f"){x=Math.round(x*4)/4;z=Math.round(z*4)/4;}setW(o,x,z);if(drag.g.k==="f")o.hang=null;followTruss();S3.dirty=true;if(P.v3move)P.v3move(drag.g,x,z);}};
+function up(e){if(!F[e.pointerId])return;delete F[e.pointerId];if(drag&&drag.k==="tap"&&e.type==="pointerup"&&P.v3pick)P.v3pick(drag.h,hit(drag.m));if(!Object.keys(F).length)drag=null;else if(drag&&drag.k!=="zoom")drag=null;}
+lay.onpointerup=up;lay.onpointercancel=up;lay.oncontextmenu=function(){return false;};lay.addEventListener("wheel",function(e){e.preventDefault();stZoom(e.deltaY>0?1.1:0.9);},{passive:false});["touchstart","touchmove","gesturestart"].forEach(function(n){document.addEventListener(n,function(e){e.preventDefault();},{passive:false});});
+data.shows=[];data.scenes={};data.groups=[];cfg=function(k){return k==="haze"?(window.HZ===undefined?55:HZ):k==="detail"?true:SETDEF[k];};
+window.V3={busy:function(){return !!(drag&&drag.k==="drag"&&(drag.w==="move"));},on:function(v){on=v;S3.dirty=true;},set:function(D){var k;for(k in D.d)data[k]=D.d[k];window.HZ=D.hz;k=data.fixtures.map(function(f){return f.type+f.kind+f.model;}).join();if(k!==types){types=k;KINDC={};S3.mv={};}SC.n=data.fixtures.length;stNorm();followTruss();if(RM.w)rmPlace();S3.dirty=true;if(!last){last=1;stView("d3");fitV();}},
+live:function(h,m,b){for(var i=0;i<512;i++)dmx[i]=i*2<h.length?parseInt(h.substr(i*2,2),16):0;by.call(document,"master").value=m;bo=!!b;S3.dirty=true;},
+sel:function(mode,L,s,aim){SC.mode=mode==="B"?"build":"ctrl";SC.sel={};L.forEach(function(i){SC.sel[i]=true;});S3.sel=mode==="B"&&s?{k:s.k==="p"?"t":s.k,id:s.id}:null;SC.aim=mode==="L"?aim:null;S3.dirty=true;},view:function(v){stView(v);fitV();},room:function(d){if(!rmTake(d)){RM.w=null;}S3.dirty=true;}};
+if(P.v3ready)P.v3ready();})();
+'''
+
+REMOTE_HTML = r'''<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>VibeDMX</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="VibeDMX"><meta name="theme-color" content="#0f1117">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0}html,body{height:100%;overflow:hidden;background:#0f1117;color:#e2e8f0;font:15px -apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,select,input{font:inherit;color:inherit}button{min-height:44px;padding:0 14px;border:1px solid #334155;border-radius:11px;background:#1b2333;font-weight:600;touch-action:manipulation}button:active{background:#2b3750}button.lit{background:#0e7490;border-color:#38bdf8;color:#fff}button.go{background:#15803d;border-color:#22c55e;color:#fff}button.red{background:#7f1d1d;border-color:#ef4444;color:#fff}
+#top{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px;background:#131720;border-bottom:1px solid #262f40}#top b{color:#38bdf8;white-space:nowrap}#dot{flex:none;width:10px;height:10px;border-radius:9px;background:#ef4444}#dot.ok{background:#22c55e}#bo.lit{background:#ef4444;border-color:#fff}#msg{color:#fbbf24;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+#top .sl{width:210px;flex:none}#nav{flex:none;display:flex;gap:8px;padding:8px 12px;background:#131720;border-top:1px solid #262f40}#nav button{flex:1;min-height:50px;padding:0 4px}
+#main{flex:1;min-height:0;position:relative}.pg{position:absolute;left:0;top:0;right:0;bottom:0;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px}.pg.on{display:block}
+#pL.on{display:flex;gap:12px;overflow:hidden}#mapW{flex:1.25;min-width:0;min-height:0;position:relative;background:#0a0d15;border:1px solid #262f40;border-radius:14px;overflow:hidden}#map{position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none}#v3{position:absolute;left:0;top:0;right:0;bottom:0;display:none;background:#0b0f19}#v3 iframe{width:100%;height:100%;border:0;display:block}#mapT{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}#mapT button{pointer-events:auto;min-height:38px;font-size:13px;background:#1b2333e6}#mapT button.lit{background:#0e7490}#hint{position:absolute;left:10px;right:10px;bottom:8px;text-align:center;font-size:13px;color:#94a3b8;pointer-events:none}
+#ctl,#ctlB{flex:1;min-width:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.card{background:#151b29;border:1px solid #263043;border-radius:14px;padding:12px;margin-bottom:12px}.card h3{font-size:14px;color:#94a3b8;margin-bottom:10px;font-weight:600}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.row:last-child{margin-bottom:0}.row>button{flex:1 0 auto}
+.sl{position:relative;height:44px;border-radius:11px;background:#0c1018;border:1px solid #334155;overflow:hidden;touch-action:none}.sl i{position:absolute;left:0;top:0;bottom:0;background:#0e7490}.sl span{position:absolute;left:12px;right:12px;top:0;bottom:0;display:flex;align-items:center;justify-content:space-between;font-size:14px;pointer-events:none}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st{display:flex;align-items:center;gap:6px}.st button{flex:none;width:52px;font-size:22px;padding:0}.st div{flex:1;text-align:center;font-size:13px;color:#94a3b8}.st b{display:block;font-size:18px;color:#e2e8f0}
+#pad{height:150px;border-radius:12px;border:1px solid #334155;background:radial-gradient(circle,#1b2740,#0c1018);display:flex;align-items:center;justify-content:center;color:#64748b;font-size:13px;touch-action:none;text-align:center}#pad.on{border-color:#38bdf8}
+.cl{display:grid;grid-template-columns:repeat(9,1fr);gap:7px}.cl button{min-height:44px;padding:0;border:2px solid #0008}.cl button.on{border-color:#fff}#pal{width:100%;height:110px;border-radius:11px;touch-action:none;display:block;margin-top:10px}
+.pgrid{display:grid;grid-template-columns:repeat(8,1fr);gap:9px}.p{position:relative;height:88px;min-height:0;padding:6px 4px 14px;overflow:hidden;border-width:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px}.p em{font-style:normal;font-size:21px;line-height:27px}.p span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.p u{position:absolute;left:0;right:0;bottom:0;height:9px}.p.no{border-style:dashed;background:#0d1119;border-color:#1f2736;color:#64748b;font-weight:400}.p.on{border-color:#fff;background:#2a2150}.p.wait{border-color:#fbbf24}.p.ed{border-color:#38bdf8}.pgrid.sv .p{border-color:#0ea5e9}
+.tf{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tf button{height:92px;border-width:2px;font-size:16px;touch-action:none}.tf button em{display:block;font-style:normal;font-size:25px}.tf button.lit{background:#334155;color:#fff}
+select{height:44px;border-radius:11px;background:#1b2333;border:1px solid #334155;padding:0 10px;max-width:100%}input{height:48px;border-radius:11px;background:#0c1018;border:1px solid #334155;padding:0 12px;-webkit-user-select:text;user-select:text}
+#log{position:fixed;left:0;top:0;right:0;bottom:0;background:#0f1117;z-index:9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}#log input{font-size:30px;letter-spacing:8px;width:240px;text-align:center;height:64px}#log h1{color:#38bdf8}
+#ask{position:fixed;left:0;top:0;right:0;bottom:0;background:#000a;z-index:8;display:none;align-items:flex-start;justify-content:center;padding-top:12vh}#ask .card{width:340px}#ask input{width:100%;margin-bottom:12px}
+@media (orientation:portrait){#pL.on{flex-direction:column}#mapW{flex:none;height:44%}.pgrid{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:700px){#top b{display:none}#top .sl{width:130px}.tf{grid-template-columns:repeat(3,1fr)}.cl{grid-template-columns:repeat(5,1fr)}.g2{grid-template-columns:1fr}}
+.ln{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #263043}.ln u{flex:none;width:54px;height:26px;border-radius:7px}.ln b{flex:1;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ln button{padding:0 11px;font-size:14px}.ln i{font-style:normal;color:#94a3b8;font-size:14px;min-width:46px;text-align:center}
+@media (max-width:700px){.ln{flex-wrap:wrap}.ln b{flex:1 0 60%}}
+</style></head><body>
+<div id="top"><span id="dot"></span><b>VibeDMX</b><span id="msg"></span><button id="qs">+ Save scene</button></div>
+<div id="main">
+<div class="pg on" id="pL"><div id="mapW"><canvas id="map"></canvas><div id="v3"></div><div id="mapT"></div><div id="hint"></div></div><div id="ctl">
+<div class="card"><h3 id="selT"></h3><div class="row" id="grp"></div><div class="row"><button id="on" class="go">On</button><button id="off">Off</button><button id="find">Find light</button></div><div class="sl" id="dim"></div></div>
+<div class="card" id="cDir"><h3>Point the lights</h3><div class="g2" style="margin-bottom:10px"><div class="sl" id="hgt"></div><div class="sl" id="spr"></div></div><div class="row" id="pts"></div><div id="pad" style="margin-bottom:10px">Drag here to fine-tune</div><div class="g2"><div class="st"><button data-s="p-">&#8722;</button><div>Pan<b id="vP"></b></div><button data-s="p+">+</button></div><div class="st"><button data-s="t-">&#8722;</button><div>Tilt<b id="vT"></b></div><button data-s="t+">+</button></div></div><div class="row" style="margin-top:10px"><button id="svp">Save this spot</button></div></div>
+<div class="card" id="cHom"><h3>Home position</h3><p id="homT" style="margin-bottom:10px;font-size:14px;color:#94a3b8"></p><div class="row"><button id="shome" class="go">Save this as home</button><button id="home">Go to home</button></div></div>
+<div class="card" id="cCol"><h3>Color</h3><div class="cl" id="sw"></div><canvas id="pal"></canvas></div>
+<div class="card" id="cRol"><h3>Beam</h3><div class="g2" id="rol"></div></div></div><div id="ctlB" style="display:none"><div class="card"><h3>Add</h3><div class="row"><button data-a="truss" class="go">+ Truss</button><button data-a="deck">+ Stage deck</button><button data-a="booth">+ DJ booth</button><button data-a="sub">+ Subwoofer</button><button data-a="floor">+ Dance floor</button></div><div class="row"><button id="un">Undo</button></div></div><div id="stp"></div></div></div>
+<div class="pg" id="pP"><div class="row"><span id="pgs" style="display:flex;gap:8px"></span><button id="sv">+ Save look</button><button id="ed">Adjust</button><button id="fxo">Stop effects</button><select id="fa"><option value="0">No fade</option><option value="0.5">Fade 0.5 s</option><option value="1">Fade 1 s</option><option value="2">Fade 2 s</option><option value="4">Fade 4 s</option><option value="8">Fade 8 s</option></select></div><div id="tun"></div><div class="pgrid" id="pre"></div></div>
+<div class="pg" id="pS"><div class="card"><h3>Scenes</h3><div class="row"><button id="scn" class="go">+ Save my lights as a new scene</button></div><div id="scl"></div></div><div class="card"><h3>Test your show</h3><div class="row" id="shw"></div><div class="row"><button id="play" class="go">Play</button><button id="stop">Stop</button><button id="shr">Rename</button><button id="shu">Undo</button></div><div class="sl" id="pos" style="margin-bottom:10px"></div><div id="shb"></div></div></div></div>
+<div id="nav"><button data-p="B">Stage</button><button data-p="L" class="lit">Lights</button><button data-p="P">Presets</button><button data-p="S">Scenes &amp; shows</button></div>
+<div id="ask"><div class="card"><h3 id="askT"></h3><input id="askI" maxlength="24" autocomplete="off"><div class="row"><button id="askN">Cancel</button><button id="askY" class="go">Save</button></div></div></div>
+<div id="log"><h1>VibeDMX</h1><p id="logT">Type the PIN from your computer</p><input id="pin" inputmode="numeric" maxlength="7" autocomplete="off"><button id="logB" class="go" style="width:240px">Connect</button></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),cl=(v,a,b)=>Math.max(a,Math.min(b,v));let key="",S=null,V=null,rev=[-1,-1],sel=new Set(),page=0,edit=false,save=false,flip=false,aim=null,hgt=0,spr=0,q=[],qk={},busy=false,seen=0;
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+/* ---- verbinding ---- */
+function cmd(c,k){if(k&&qk[k]!==undefined&&q[qk[k]])q[qk[k]]=c;else{if(k)qk[k]=q.length;q.push(c)}}
+let pk=null,bn=0;setInterval(async()=>{if(busy||!key)return;if(!pk){if(!q.length)return;bn=Math.max(bn+1,Date.now());pk={n:bn,c:q,t:Date.now()};q=[];qk={}}busy=true;try{const r=await fetch("/c",{method:"POST",headers:{"X-Key":key},body:JSON.stringify({n:pk.n,c:pk.c})});pk=null;if(r.status===401)out()}catch(e){if(Date.now()-pk.t>10000){pk=null;say("No connection. Your last change was not sent.")}await new Promise(z=>setTimeout(z,250))}busy=false},40);
+let lk=0,pd2=null;const hold=()=>{lk=Date.now()+400};setInterval(()=>{if(pd2&&Date.now()>lk){S=pd2;pd2=null;fresh()}},80);
+async function loop(){const my=key;while(key&&key===my){try{const r=await fetch(`/s?a=${rev[0]}&b=${rev[1]}`,{cache:"no-store",headers:{"X-Key":key}});if(r.status===401){out();return}const d=await r.json();seen=Date.now();$("dot").className="ok";rev=d.r;if(d.s){if(Date.now()<lk)pd2=d.s;else{pd2=null;S=d.s;fresh()}}if(d.l&&d.l.L){V=d.l;live()}}catch(e){$("dot").className="";await new Promise(z=>setTimeout(z,700));rev=[-1,-1]}}}
+function out(){key="";store.set("vk","");rev=[-1,-1];$("log").style.display="flex";$("logT").textContent="Type the PIN from your computer"}
+async function login(p){$("logT").textContent="Connecting...";try{const r=await fetch("/login",{method:"POST",body:JSON.stringify({pin:p.replace(/\D/g,"")})});if(r.status===429){$("logT").textContent="Too many tries. Wait two minutes.";return}if(!r.ok){$("logT").textContent="That PIN is not right";$("pin").value="";return}go((await r.json()).k)}catch(e){$("logT").textContent="Can't reach your computer. Is VibeDMX open?"}}
+function go(k){key=k;store.set("vk",k);$("log").style.display="none";document.activeElement.blur();loop()}
+$("logB").onclick=()=>login($("pin").value);$("pin").onkeydown=e=>{if(e.key==="Enter")login($("pin").value)};
+/* ---- schuif ---- */
+function slider(e,label,a,b,st,u,fn){const f=document.createElement("i"),s=document.createElement("span"),n=document.createElement("em"),t=document.createElement("b");n.style.fontStyle="normal";s.append(n,t);e.textContent="";e.append(f,s);n.textContent=label;let v=a,down=false,x0=0,v0=0,mv=false;const show=()=>{f.style.width=(v-a)/(b-a)*100+"%";t.textContent=(typeof u==="function"?u(v):Math.round(v*100)/100+u)};
+const put=x=>{const w=Math.round(cl(x,a,b)/st)*st;if(w!==v){v=w;show();fn(v)}};e.onpointerdown=p=>{e.setPointerCapture(p.pointerId);down=true;mv=false;x0=p.clientX;v0=v};e.onpointermove=p=>{if(!down)return;if(Math.abs(p.clientX-x0)>4)mv=true;if(mv)put(v0+(p.clientX-x0)/e.clientWidth*(b-a))};e.onpointerup=p=>{if(down&&!mv){const r=e.getBoundingClientRect();put(a+(p.clientX-r.left)/r.width*(b-a))}down=false;e.hold=Date.now()+500};e.onpointercancel=()=>{down=false};
+e.set=x=>{if(down||Date.now()<(e.hold||0)||x===v)return;v=x;show()};e.get=()=>v;show();return e}
+function btn(t,fn,c){const b=document.createElement("button");b.textContent=t;b.onclick=fn;if(c)b.className=c;return b}
+const kids=(e,L)=>{e.textContent="";e.append(...L)};
+const ids=()=>[...sel].filter(i=>S&&S.F[i]).sort((a,b)=>a-b),movers=()=>ids().filter(i=>S.F[i].m);
+const note=()=>!V?"":V.b?"Blackout is on at the computer":V.m<10?"Master is down at the computer":V.y&&!/The show/.test(V.y)?V.y+" is on":"";let sayT;function say(t){$("msg").textContent=t;clearTimeout(sayT);sayT=setTimeout(()=>{sayT=0;$("msg").textContent=note()},2600)}
+function ask(t,v,fn){$("askT").textContent=t;$("askI").value=v;$("ask").style.display="flex";$("askI").focus();$("askY").onclick=()=>{$("ask").style.display="none";$("askI").blur();fn($("askI").value)}}$("askN").onclick=()=>{$("ask").style.display="none";$("askI").blur()};
+/* ---- plattegrond: onder = publiek, dus zoals je het zelf ziet als je voor het podium staat ---- */
+const cv=$("map"),cx=cv.getContext("2d");let sc=1,ox=0,oy=0;
+function fit(){const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(2,window.devicePixelRatio||1);if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}cx.setTransform(d,0,0,d,0,0);if(S){sc=Math.min((w-50)/S.z[0],(h-110)/S.z[1]);ox=w/2;oy=(h+22)/2}return[w,h]}
+const P=(x,z)=>flip?[ox-x*sc,oy-z*sc]:[ox+x*sc,oy+z*sc],Q=(a,b)=>flip?[(ox-a)/sc,(oy-b)/sc]:[(a-ox)/sc,(b-oy)/sc];
+function poly(p,c){cx.beginPath();p.forEach((v,i)=>{const s=P(v[0],v[1]);cx[i?"lineTo":"moveTo"](s[0],s[1])});if(c)cx.closePath()}
+function draw(){if(!$("pL").classList.contains("on"))return;if(d3){v3sel();return}const[w,h]=fit();cx.clearRect(0,0,w,h);if(!S)return;const[W,D]=S.z;poly([[-W/2,-D/2],[W/2,-D/2],[W/2,D/2],[-W/2,D/2]],1);cx.fillStyle="#121826";cx.fill();cx.strokeStyle="#263043";cx.lineWidth=1;cx.stroke();cx.beginPath();for(let i=1;i<W;i++){const a=P(-W/2+i,-D/2),b=P(-W/2+i,D/2);cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1])}for(let i=1;i<D;i++){const a=P(-W/2,-D/2+i),b=P(W/2,-D/2+i);cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1])}cx.strokeStyle="#ffffff0c";cx.stroke();
+poly([[-W/2,D/2],[W/2,D/2]]);cx.strokeStyle="#0284c7";cx.lineWidth=4;cx.stroke();cx.font="600 12px -apple-system,sans-serif";cx.textAlign="center";cx.fillStyle="#64748b";const f=P(0,D/2);cx.fillText("AUDIENCE",f[0],f[1]+(flip?-10:18));
+S.I.forEach(o=>{const on=mode==="B"&&bs&&bs.k==="i"&&bs.id===o.id;o.ps.forEach(p=>{poly(p.p,p.c);if(o.k==="truss"){cx.lineCap="round";cx.strokeStyle=on?"#facc15":"#94a3b8";cx.lineWidth=on?8:6;cx.globalAlpha=on?.95:.6;cx.stroke();cx.globalAlpha=1}else{cx.fillStyle=o.k==="floor"?"#7c3aed44":o.k==="deck"?"#47556966":"#0ea5e955";cx.fill();cx.strokeStyle=on?"#facc15":"#64748b88";cx.lineWidth=on?3:1;cx.stroke()}});if(mode==="B"&&(on||o.k!=="floor")){const a=P(o.x,o.z);cx.fillStyle=on?"#facc15":"#94a3b8";cx.fillText(o.n,a[0],a[1]+4)}});
+cx.globalCompositeOperation="lighter";if(V&&mode==="L")S.F.forEach((o,i)=>{const l=V.L[i];if(!l||l[4]===null||l[1]<.02)return;const a=P(o.x,o.z),b=P(l[4],l[5]),r=Math.max(10,sc*.7),g=cx.createLinearGradient(a[0],a[1],b[0],b[1]);g.addColorStop(0,`rgba(${l[0]},${.75*l[1]})`);g.addColorStop(1,`rgba(${l[0]},${.12*l[1]})`);cx.strokeStyle=g;cx.lineWidth=4;cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);cx.stroke();const k=cx.createRadialGradient(b[0],b[1],0,b[0],b[1],r*1.6);k.addColorStop(0,`rgba(${l[0]},${.8*l[1]})`);k.addColorStop(1,`rgba(${l[0]},0)`);cx.fillStyle=k;cx.fillRect(b[0]-r*2,b[1]-r*2,r*4,r*4)});cx.globalCompositeOperation="source-over";
+S.T.forEach(t=>{const a=P(t.x,t.z);cx.beginPath();cx.arc(a[0],a[1],8,0,7);cx.moveTo(a[0]-12,a[1]);cx.lineTo(a[0]+12,a[1]);cx.moveTo(a[0],a[1]-12);cx.lineTo(a[0],a[1]+12);cx.strokeStyle="#fb923c";cx.lineWidth=2;cx.stroke();cx.fillStyle="#fb923c";cx.fillText(t.n,a[0],a[1]-15)});
+S.F.forEach((o,i)=>{const a=P(o.x,o.z),l=V&&V.L[i];cx.beginPath();cx.arc(a[0],a[1],17,0,7);cx.fillStyle="#1e293b";cx.fill();if(l&&l[1]>.02){cx.fillStyle=`rgba(${l[0]},${.25+.75*l[1]})`;cx.fill()}const on=mode==="B"?bs&&bs.k==="f"&&bs.id===i:sel.has(i);cx.lineWidth=on?4:2;cx.strokeStyle=on?"#facc15":o.g?"#22c55e88":"#64748b";cx.stroke();cx.font="700 15px -apple-system,sans-serif";cx.lineWidth=3;cx.strokeStyle="#000a";cx.strokeText(o.s?"S":i+1,a[0],a[1]+5);cx.fillStyle="#fff";cx.fillText(o.s?"S":i+1,a[0],a[1]+5)});
+if(aim&&mode==="L"){const a=P(aim[0],aim[1]);cx.beginPath();cx.arc(a[0],a[1],13,0,7);cx.moveTo(a[0]-20,a[1]);cx.lineTo(a[0]+20,a[1]);cx.moveTo(a[0],a[1]-20);cx.lineTo(a[0],a[1]+20);cx.strokeStyle="#facc15";cx.lineWidth=3;cx.stroke()}}
+let dr=null;function aimAt(e){const r=cv.getBoundingClientRect(),p=Q(e.clientX-r.left,e.clientY-r.top),W=S.z[0]/2+3,D=S.z[1]/2+3;aim=[cl(p[0],-W,W),cl(p[1],-D,D)];sendAim()}
+function sendAim(){const m=movers();if(aim&&m.length)cmd({o:"aim",i:m,x:aim[0],z:aim[1],h:hgt,s:spr},"aim");draw()}
+cv.onpointerdown=e=>{if(!S||dr)return;if(mode==="B"){bDown(e);return}cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let b=24,hit=-1;S.F.forEach((o,i)=>{const a=P(o.x,o.z),d=Math.hypot(a[0]-x,a[1]-y);if(d<b){b=d;hit=i}});dr={id:e.pointerId,hit,x,y,mv:false}};
+cv.onpointermove=e=>{if(!dr||dr.id!==e.pointerId)return;if(dr.b){bMove(e);return}const r=cv.getBoundingClientRect();if(Math.hypot(e.clientX-r.left-dr.x,e.clientY-r.top-dr.y)>8)dr.mv=true;if(dr.mv&&movers().length)aimAt(e)};
+cv.onpointerup=e=>{if(!dr||dr.id!==e.pointerId)return;if(dr.b){if(!dr.mv){bs=dr.hit;build();draw()}else hold();dr=null;return}if(!dr.mv){if(dr.hit>=0){sel.has(dr.hit)?sel.delete(dr.hit):sel.add(dr.hit);aim=null;picked()}else if(movers().length)aimAt(e);else say("Tap a moving head first")}dr=null};cv.onpointercancel=()=>{dr=null};window.addEventListener("resize",draw);
+/* ---- 3D: hetzelfde beeld als op de computer ---- */
+let d3=store.get("v3")==="1",vf=null,vw=null,rv="";const v3on=()=>d3&&$("pL").classList.contains("on");
+function v3show(){const s=v3on();$("v3").style.display=d3?"block":"none";if(d3&&!vf){vf=document.createElement("iframe");vf.src="/3d";vf.title="3D";$("v3").append(vf)}if(vw)vw.on(s);v3push()}
+window.v3ready=()=>{vw=vf.contentWindow.V3;rv="";v3show()};
+function v3push(){if(!vw||!S||!v3on())return;if(!vw.busy())vw.set(S.D);v3sel();v3live();if(S.D.rv!==rv){rv=S.D.rv;const my=rv;if(!rv)vw.room(null);else setTimeout(async()=>{try{const r=await fetch("/room",{headers:{"X-Key":key}});if(r.ok&&my===rv)vw.room(await r.json())}catch(e){rv=""}},500)}}
+const v3live=()=>{if(vw&&V&&v3on())vw.live(V.x,V.m,V.b)},v3sel=()=>{if(vw&&S&&v3on())vw.sel(mode,ids(),bs,aim?[aim[0],hgt,aim[1]]:null)};
+window.v3aim=p=>{if(!movers().length)return;aim=[p[0],p[2]];hgt=Math.max(0,Math.round(p[1]*20)/20);$("hgt").set(cl(hgt,0,6));sendAim()};
+window.v3pick=(h,p)=>{if(mode==="B"){bs=h;build();draw();return}if(h&&h.k==="f"){sel.has(h.id)?sel.delete(h.id):sel.add(h.id);aim=null;picked()}else if(h&&h.k==="p"&&movers().length){const t=S.T.find(o=>o.id===h.id);if(t)window.v3aim([t.x,t.h,t.z])}else if(!movers().length)say("Tap a moving head first");else if(p)window.v3aim(p);else if(h){const o=S.I.find(o=>o.id===h.id);if(o)window.v3aim([o.x,1.5,o.z])}};
+window.v3move=(h,x,z)=>{bs=h;const o=bObj();if(o)moveTo(o,x,z)};
+/* ---- podium bouwen ---- */
+let mode="L",bs=null,nn=-1;const sd=(x,y,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy,t=l?cl(((x-a[0])*dx+(y-a[1])*dy)/l,0,1):0;return Math.hypot(a[0]+dx*t-x,a[1]+dy*t-y)};
+function inside(x,y,p){let r=false;for(let i=0,j=p.length-1;i<p.length;j=i++)if((p[i][1]>y)!==(p[j][1]>y)&&x<(p[j][0]-p[i][0])*(y-p[i][1])/(p[j][1]-p[i][1])+p[i][0])r=!r;return r}
+function bPick(x,y){let b=24,h=null;S.F.forEach((o,i)=>{const a=P(o.x,o.z),d=Math.hypot(a[0]-x,a[1]-y);if(d<b){b=d;h={k:"f",id:i}}});if(h)return h;b=22;S.T.forEach(o=>{const a=P(o.x,o.z),d=Math.hypot(a[0]-x,a[1]-y);if(d<b){b=d;h={k:"p",id:o.id}}});if(h)return h;S.I.forEach(o=>{if(o.k!=="truss")return;o.ps.forEach(p=>{const q=p.p.map(v=>P(v[0],v[1]));if(p.c)q.push(q[0]);for(let i=1;i<q.length;i++){const d=sd(x,y,q[i-1],q[i]);if(d<b){b=d;h={k:"i",id:o.id}}}})});if(h)return h;let m=1e9;S.I.forEach(o=>{if(o.k==="truss")return;const q=o.ps[0].p.map(v=>P(v[0],v[1]));if(!inside(x,y,q))return;let a=0;q.forEach((v,i)=>{const w=q[(i+1)%q.length];a+=v[0]*w[1]-w[0]*v[1]});a=Math.abs(a);if(a<m){m=a;h={k:"i",id:o.id}}});return h}
+const bObj=()=>!bs||!S?null:bs.k==="f"?S.F[bs.id]:(bs.k==="p"?S.T:S.I).find(o=>o.id===bs.id)||null;
+/* wat al gekozen is mag je blijven slepen, ook als er een lamp overheen ligt; tikken kiest wel de lamp */
+function bOn(x,y){const o=bObj();if(!o)return false;if(bs.k!=="i"){const a=P(o.x,o.z);return Math.hypot(a[0]-x,a[1]-y)<24}return o.ps.some(p=>{const q=p.p.map(v=>P(v[0],v[1]));if(o.k!=="truss")return inside(x,y,q);if(p.c)q.push(q[0]);return q.some((v,i)=>i&&sd(x,y,q[i-1],v)<22)})}
+function bDown(e){cv.setPointerCapture(e.pointerId);const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;const hit=bPick(x,y);if(!bOn(x,y))bs=hit;const o=bObj();dr={b:1,hit,id:e.pointerId,x,y,mv:false,ox:o?o.x:0,oz:o?o.z:0,w:Q(x,y)};build();draw()}
+function moveTo(o,a,b){const dx=a-o.x,dz=b-o.z;if(!dx&&!dz)return;o.x=a;o.z=b;if(bs.k==="i"){o.ps.forEach(q=>q.p.forEach(v=>{v[0]+=dx;v[1]+=dz}));S.F.forEach(f=>{if(f.g===o.id){f.x+=dx;f.z+=dz}});cmd({o:"imove",id:o.id,x:a,z:b},"mv")}else cmd(bs.k==="f"?{o:"lmove",i:bs.id,x:a,z:b}:{o:"tmove",id:o.id,x:a,z:b},"mv");hold();draw()}
+function bMove(e){const o=bObj();if(!o)return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;if(Math.hypot(x-dr.x,y-dr.y)>8)dr.mv=true;if(!dr.mv)return;const p=Q(x,y),W=S.z[0]/2,D=S.z[1]/2;let a=cl(dr.ox+p[0]-dr.w[0],-W,W),b=cl(dr.oz+p[1]-dr.w[1],-D,D);if(bs.k!=="f"){a=Math.round(a*4)/4;b=Math.round(b*4)/4}moveTo(o,a,b)}
+document.querySelectorAll("[data-a]").forEach(b=>{b.onclick=()=>cmd({o:"add",t:b.dataset.a})});$("un").onclick=()=>cmd({o:"undo"});
+function fields(g,L,send){return L.map(c=>{const d=document.createElement("div");if(c.t==="r"){d.className="sl";slider(d,c.l,c.a,c.b,c.s,v=>Math.round(v*100)/100+" "+c.u,v=>{hold();send(c.k,v,"f"+c.k)});d.set(c.v);g.append(d);return d}const s=document.createElement("select");s.style.width="100%";c.o.forEach(o=>s.add(new Option(c.l+": "+o[1],o[0])));s.value=c.v;s.onchange=()=>{send(c.k,s.value);s.blur()};d.append(s);g.append(d);return null})}
+function build(){const e=$("stp"),o=bObj();if(!o){bs=null;if(e.k!=="-"){e.k="-";const c=document.createElement("div");c.className="card";c.textContent="Tap a truss, object, light or spot to change it. Drag it to move it. Drag a light onto a truss and it hangs there.";kids(e,[c])}return}
+const k=JSON.stringify([bs,o.n,o.g,o.L.map(c=>[c.k,c.a,c.b,c.t==="o"?c.v:0])]);if(e.k===k){e.L.forEach((s,i)=>{if(s)s.set(o.L[i].v)});return}e.k=k;const c=document.createElement("div"),t=document.createElement("h3"),g=document.createElement("div"),r=document.createElement("div");c.className="card";g.className="g2";r.className="row";r.style.marginTop="10px";t.textContent=bs.k==="f"?`${bs.id+1}. ${o.n}${o.g?" (hangs on a truss)":""}`:o.n;const id=bs.id;
+e.L=fields(g,o.L,(p,v,q)=>cmd(bs.k==="f"?{o:"lset",i:id,k:p,v}:bs.k==="p"?{o:"tset",id,k:p,v}:{o:"iset",id,k:p,v},q));
+if(bs.k==="i"){if(o.k==="truss")r.append(btn("Hang all lights here",()=>cmd({o:"ihang",id}),"go"));r.append(btn("Turn 45\u00B0",()=>{const x=bObj();if(x)cmd({o:"iset",id,k:"rot",v:(x.r+45)%360})}),btn("Copy",()=>cmd({o:"icopy",id})),btn("Delete",()=>{bs=null;cmd({o:"idel",id});build();draw()},"red"))}
+else if(bs.k==="f")r.append(btn(o.g?"Take off truss":"Hang on nearest truss",()=>cmd({o:"lfree",i:id}),o.g?"":"go"),btn("Hanging",()=>cmd({o:"lset",i:id,k:"aimT",v:0})),btn("Standing",()=>cmd({o:"lset",i:id,k:"aimT",v:180})),btn("Find light",()=>cmd({o:"find",i:[id]})));
+else r.append(btn("Rename",()=>ask("New name",o.n,n=>cmd({o:"tset",id,k:"n",v:n}))),btn("Delete",()=>{bs=null;cmd({o:"tdel",id});build();draw()},"red"));c.append(t,g,r);kids(e,[c])}
+/* ---- lampen ---- */
+function picked(){if(!S)return;const L=ids(),m=movers(),n=L.length;$("selT").textContent=!n?"No lights selected. Tap a light or a group.":n===1?`${L[0]+1}. ${S.F[L[0]].n}`:`${n} lights selected`;$("cDir").style.display=$("cHom").style.display=m.length?"block":"none";{const h=m.filter(i=>S.F[i].o).length;$("homT").textContent=h===m.length?(h===1?"This light has a home position.":`All ${h} lights have a home position.`):h?`${h} of ${m.length} lights have a home position.`:"No home position yet. Point the lights, then save.";}$("cCol").style.display=!n||L.some(i=>S.F[i].c)?"block":"none";$("hint").textContent=mode==="B"?(d3?"Drag a thing to move it. Drag the background to look around, pinch to zoom.":"Drag to move. Lights snap onto a truss."):m.length?(d3?"Tap a spot to point there, then drag the yellow cross. Drag to look around.":"Tap or drag on the map: your lights point there"):n?"":"Tap a light to select it";
+const R=[...new Set(L.flatMap(i=>S.F[i].r))];$("cRol").style.display=R.length?"block":"none";const k=R.join();if($("rol").k!==k){$("rol").k=k;kids($("rol"),R.map(r=>{const e=document.createElement("div");e.className="sl";slider(e,r,0,100,1,"%",v=>cmd({o:"role",i:ids().filter(i=>S.F[i].r.includes(r)),r,v},"r"+r));e.r=r;return e}))}
+kids($("grp"),[btn("All",()=>{sel=new Set(S.F.map((o,i)=>i).filter(i=>!S.F[i].s));aim=null;picked()}),btn("None",()=>{sel.clear();aim=null;picked()}),...S.G.map(g=>btn(g.n,()=>{sel=new Set(g.m);aim=null;picked()},g.m.length===n&&g.m.every(i=>sel.has(i))&&n?"lit":""))]);live();draw()}
+const need=()=>{const L=ids();if(!L.length)say("Select a light first");return L};
+$("on").onclick=()=>{const i=need();if(i.length)cmd({o:"dim",i,v:100})};$("off").onclick=()=>{const i=need();if(i.length)cmd({o:"dim",i,v:0})};$("find").onclick=()=>{const i=need();if(i.length)cmd({o:"find",i})};
+slider($("dim"),"Brightness",0,100,1,"%",v=>{const i=need();if(i.length)cmd({o:"dim",i,v},"dim")});slider($("hgt"),"Height",0,6,.1," m",v=>{hgt=v;sendAim()});slider($("spr"),"Spread",0,20,.5," m",v=>{spr=v;sendAim()});
+$("home").onclick=()=>{aim=null;cmd({o:"home",i:movers()});draw()};$("shome").onclick=()=>{cmd({o:"sethome",i:movers()});say("Home position saved")};
+$("svp").onclick=()=>{let a=aim;if(!a){const m=movers()[0],l=V&&V.L[m];if(l&&l[4]!==null)a=[l[4],l[5]]}if(!a)return;ask("Name of this spot","",n=>{cmd({o:"point",x:a[0],z:a[1],h:hgt,n});say("Spot saved")})};
+/* fijn bijstellen: langzaam slepen */
+let pd=null;$("pad").onpointerdown=e=>{$("pad").setPointerCapture(e.pointerId);pd=[e.clientX,e.clientY];$("pad").className="on"};$("pad").onpointermove=e=>{if(!pd)return;const p=(e.clientX-pd[0])*.08,t=(e.clientY-pd[1])*.08;pd=[e.clientX,e.clientY];nud(p,t)};$("pad").onpointerup=$("pad").onpointercancel=()=>{pd=null;$("pad").className=""};
+let ac=[0,0];function nud(p,t){ac[0]+=p;ac[1]+=t;aim=null}setInterval(()=>{if(!ac[0]&&!ac[1])return;const i=movers();if(i.length)cmd({o:"pt",i,p:ac[0],t:ac[1]});ac=[0,0]},50);
+document.querySelectorAll("[data-s]").forEach(b=>{let t,n;const d=b.dataset.s,s=d[1]==="+"?1:-1,f=()=>{n++;const k=(n>12?1:.25)*s;d[0]==="p"?nud(k,0):nud(0,k)};b.onpointerdown=()=>{n=0;f();clearInterval(t);t=setInterval(f,110)};b.onpointerup=b.onpointercancel=b.onpointerleave=()=>clearInterval(t)});
+/* kleur */
+const pal=$("pal");function palDraw(){const w=pal.width=360,h=pal.height=110,c=pal.getContext("2d");let g=c.createLinearGradient(0,0,w,0);["#f00","#ff0","#0f0","#0ff","#00f","#f0f","#f00"].forEach((k,i)=>g.addColorStop(i/6,k));c.fillStyle=g;c.fillRect(0,0,w,h);g=c.createLinearGradient(0,0,0,h);g.addColorStop(0,"#fff0");g.addColorStop(1,"#fff");c.fillStyle=g;c.fillRect(0,0,w,h)}palDraw();
+function hsl(x,y){const f=n=>{const k=(n+x*6)%6;return 255*(1-Math.max(0,Math.min(k,4-k,1)))};return[f(5),f(3),f(1)].map(v=>Math.round(v+(255-v)*y))}
+let pc=false;function palAt(e){const r=pal.getBoundingClientRect(),i=ids().filter(i=>S.F[i].c);if(i.length)cmd({o:"col",i,c:hsl(cl((e.clientX-r.left)/r.width,0,.9999),cl((e.clientY-r.top)/r.height,0,1))},"col")}pal.onpointerdown=e=>{if(!need().length)return;pc=true;pal.setPointerCapture(e.pointerId);palAt(e)};pal.onpointermove=e=>{if(pc)palAt(e)};pal.onpointerup=pal.onpointercancel=()=>{pc=false};
+const rgb=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+/* ---- presets ---- */
+function presets(){if(!S)return;const n=[0,1,2,3];kids($("pgs"),n.map(i=>btn(String(i+1),()=>{page=i;presets()},i===page?"lit":"")));$("sv").className=save?"lit":"";$("ed").className=edit?"lit":"";$("pre").className="pgrid"+(save?" sv":"");const L=[];for(let i=0;i<32;i++){const k=page+"-"+i,p=S.P[k],b=document.createElement("button");b.className="p"+(p?"":" no");b.dataset.k=k;if(p){const a=document.createElement("em"),t=document.createElement("span"),u=document.createElement("u");a.textContent=p.i;t.textContent=p.n;const c=p.b.filter(x=>/^#[0-9a-f]{6}$/i.test(x));u.style.background=c.length>1?`linear-gradient(90deg,${c.join()})`:c[0]||"#334155";b.append(a,t,u)}else b.textContent=save?"Save here":"";b.onclick=()=>tap(k,p);L.push(b)}
+if(!Object.keys(S.P).length)L.unshift(Object.assign(btn("Make 32 presets for my lights",()=>cmd({o:"preset32"}),"go"),{style:"grid-column:1/-1"}));kids($("pre"),L);tune();live()}
+function tap(k,p){if(save){const f=n=>{cmd({o:"presave",k,n});save=false;presets();say("Saved")};ask(p?`Replace "${p.n}"?`:"Name of this preset",p?p.n:"",f);return}if(edit){cmd({o:"ed",k});return}if(p)cmd({o:"pre",k})}
+$("sv").onclick=()=>{save=!save;edit=false;cmd({o:"ed",k:""});presets();if(save)say("Tap a box to save what your lights do now")};$("ed").onclick=()=>{edit=!edit;save=false;cmd({o:"ed",k:""});presets();if(edit)say("Tap the preset you want to adjust")};$("fxo").onclick=()=>cmd({o:"fxoff"});$("fa").onchange=()=>{cmd({o:"pfade",v:+$("fa").value});$("fa").blur()};
+/* instelvakjes van een preset: alleen opnieuw opbouwen als de vakjes zelf veranderen */
+function tune(){const e=$("tun"),E=edit&&S.E;if(!E){e.textContent="";e.k="";return}const k=E.k+E.n+E.L.map(c=>c.k+(c.t==="r"?"":c.v)).join();if(e.k===k){e.L.forEach((s,i)=>{if(s)s.set(E.L[i].v)});return}e.k=k;const card=document.createElement("div"),h=document.createElement("div"),g=document.createElement("div"),b=document.createElement("b");card.className="card";h.className="row";g.className="g2";b.textContent=E.n;b.style.flex="1";h.append(b,btn("Play",()=>cmd({o:"pre",k:E.k}),"go"),btn("Rename",()=>ask("New name",E.n,n=>cmd({o:"tune",k:E.k,p:"n",v:n}))),btn("Delete",()=>{if(confirm(`Delete "${E.n}"?`))cmd({o:"predel",k:E.k})},"red"));
+e.L=E.L.map(c=>{const d=document.createElement("div");if(c.t==="r"){d.className="sl";slider(d,c.l,c.a,c.b,c.s,v=>c.k==="t"&&v<0?"auto":Math.round(v*100)/100+" "+c.u,v=>cmd({o:"tune",k:E.k,p:c.k,v},"t"+c.k));d.set(c.v);g.append(d);return d}if(c.t==="o"){const s=document.createElement("select");s.style.width="100%";c.o.forEach(o=>s.add(new Option(c.l+": "+o[1],o[0])));s.value=c.v;s.onchange=()=>{cmd({o:"tune",k:E.k,p:c.k,v:s.value});s.blur()};d.append(s)}else{const t=document.createElement("small");t.textContent=c.l;d.style.gridColumn="1/-1";const w=document.createElement("div");w.className="cl";S.C.forEach(z=>{const x=btn("",()=>cmd({o:"tune",k:E.k,p:c.k,v:z[1]}),z[1]===c.v?"on":"");x.style.background=z[1];w.append(x)});d.append(t,w)}g.append(d);return null});card.append(h,g);kids(e,[card])}
+/* ---- scenes en shows ---- */
+const saveSc=()=>ask("Name of this scene","",n=>{if(S.S.some(s=>s.n===n.trim())&&n.trim()){say("That name already exists. Use Update.");return}cmd({o:"scsave",n});say("Scene saved")});$("qs").onclick=$("scn").onclick=()=>{if(S)saveSc()};
+const t2=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+function shows(){const kk=JSON.stringify([S.S,S.H,S.B]);if($("scl").k===kk)return;$("scl").k=kk;kids($("scl"),S.S.length?S.S.map(s=>{const d=document.createElement("div"),u=document.createElement("u"),b=document.createElement("b");d.className="ln";u.style.background=s.c;b.textContent=s.n;const k=s.n;d.append(u,b,btn("View",()=>cmd({o:"scene",k})),btn("Update",()=>{if(confirm(`Replace "${k}" with what your lights do now?`)){cmd({o:"scupd",k});say("Scene updated")}}),btn("Rename",()=>ask("New name",k,n=>cmd({o:"scren",k,n}))),btn("Add to show",()=>{cmd({o:"shadd",k,d:4});say("Added to the show")}),btn("Delete",()=>{if(confirm(`Delete "${k}"?`))cmd({o:"scdel",k})},"red"));return d}):[Object.assign(document.createElement("p"),{textContent:"No scenes yet. Set your lights and save them here.",style:"color:#94a3b8"})]);
+kids($("shw"),[...S.H.map((n,i)=>{const b=btn(n,()=>cmd({o:"show",k:String(i)}));b.i=i;return b}),btn("+ New show",()=>cmd({o:"shnew"}))]);
+const L=S.B.l.map(x=>{const d=document.createElement("div"),i=document.createElement("i"),b=document.createElement("b"),e=document.createElement("i");d.className="ln";i.textContent=t2(x[1]);b.textContent=x[3];e.textContent=x[2]+" s";const st=x[2]>=10?2:x[2]>1?1:.5;d.append(i,b,btn("\u2212",()=>cmd({o:"shlen",id:x[0],d:Math.max(.5,x[2]-st)})),e,btn("+",()=>cmd({o:"shlen",id:x[0],d:x[2]+(x[2]>=10?2:x[2]>=1?1:.5)})),btn("Remove",()=>cmd({o:"shcut",id:x[0]})));return d});if(S.B.o||!L.length){const p=document.createElement("p");p.style.color="#94a3b8";p.textContent=(L.length?"":"No scenes in this show yet. Use Add to show above. ")+(S.B.o?S.B.o+" color, position, effect or smoke blocks also play. Edit those on the computer.":"");L.push(p)}kids($("shb"),L)}
+$("play").onclick=()=>cmd({o:"show",k:"play"});$("stop").onclick=()=>cmd({o:"show",k:"stop"});$("shr").onclick=()=>{if(S&&V)ask("Name of this show",S.H[V.sh[0]]||"",n=>cmd({o:"shren",n}))};$("shu").onclick=()=>cmd({o:"shundo"});let pmax=0;
+/* ---- bijwerken ---- */
+function fresh(){sel=new Set([...sel].filter(i=>S.F[i]));kids($("mapT"),[btn("Map",()=>{d3=false;store.set("v3","");v3show();fresh()},d3?"":"lit"),btn("3D",()=>{d3=true;store.set("v3","1");v3show();fresh()},d3?"lit":""),...(d3?[btn("Front",()=>vw&&vw.view("front")),btn("Top",()=>vw&&vw.view("top")),btn("Reset view",()=>vw&&vw.view("d3"))]:[btn("I'm behind the stage",()=>{flip=!flip;fresh()},flip?"lit":"")])]);v3show();kids($("pts"),S.T.map(t=>btn(t.n,()=>{aim=[t.x,t.z];hgt=t.h;$("hgt").set(cl(t.h,0,6));cmd({o:"aim",i:movers(),x:t.x,z:t.z,h:t.h,s:spr});draw()})));if(!$("sw").childNodes.length)kids($("sw"),S.C.map(c=>{const b=btn("",()=>{const i=need().filter(i=>S.F[i].c);if(i.length)cmd({o:"col",i,c:rgb(c[1])})});b.style.background=c[1];b.setAttribute("aria-label",c[0]);return b}));if(S.w[1]!==nn){if(nn>=0&&S.w[0]&&mode==="B")bs={k:"i",id:S.w[0]};nn=S.w[1]}picked();build();presets();shows()}
+function live(){if(!V||!S)return;if(!sayT){const n=note();if($("msg").textContent!==n)$("msg").textContent=n}const L=ids(),f=L.map(i=>V.L[i]).filter(Boolean);if(f.length){const d=f.find(x=>x[6]>=0);$("dim").set(d?d[6]:Math.round(f[0][1]*100));const m=movers()[0],l=V.L[m];if(l){$("vP").textContent=(l[2]/2.55).toFixed(1)+"%";$("vT").textContent=(l[3]/2.55).toFixed(1)+"%"}const N=["Zoom","Focus","Iris","Frost","Strobe"];[...$("rol").children].forEach(e=>{const x=f.find(z=>z[7][N.indexOf(e.r)]>=0);if(x)e.set(x[7][N.indexOf(e.r)])})}
+document.querySelectorAll("#pre .p").forEach(b=>{const k=b.dataset.k;b.classList.toggle("on",V.o.includes(k));b.classList.toggle("wait",V.w===k);b.classList.toggle("ed",!!(edit&&S.E&&S.E.k===k))});const A=(e,v)=>{if(document.activeElement!==e)e.value=String(v)};A($("fa"),V.pf);
+[...$("shw").children].forEach(b=>{b.className=b.i===V.sh[0]?"lit":""});if(V.sh[3]!==pmax){pmax=V.sh[3];slider($("pos"),"Time",0,Math.max(1,pmax),1,v=>t2(v)+" / "+t2(pmax),v=>cmd({o:"seek",v},"seek"))}$("pos").set(Math.min(V.sh[2],pmax));$("play").textContent=V.sh[1]?"Playing":"Play";if(d3)v3live();else draw()}
+setInterval(()=>{if(key&&Date.now()-seen>12000){$("dot").className="";$("msg").textContent="No connection with your computer"}},2000);
+document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("lit",x===b));mode=b.dataset.p==="B"?"B":"L";$("ctl").style.display=mode==="B"?"none":"";$("ctlB").style.display=mode==="B"?"":"none";const g=b.dataset.p==="B"?"L":b.dataset.p;document.querySelectorAll(".pg").forEach(p=>p.classList.toggle("on",p.id==="p"+g));if(S){picked();build()}v3show();if(b.dataset.p!=="P"&&(edit||save)){edit=save=false;cmd({o:"ed",k:""});presets()}draw()});
+document.addEventListener("contextmenu",e=>e.preventDefault());document.addEventListener("gesturestart",e=>e.preventDefault());
+/* via de QR-code zit de pincode achter het hekje: die gaat niet over het netwerk mee in het adres */
+const h=location.hash.replace("#","");if(/^\d{6}$/.test(h)){history.replaceState(null,"","/");login(h)}else if(store.get("vk"))go(store.get("vk"));
+</script></body></html>
+'''
 
 # ===== MUZIEK: tempo, energie en een lichtshow die telkens anders is =====
 class BeatTracker:
@@ -1118,6 +1775,7 @@ class Api:
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
         self._drv = {"busy": False, "msg": ""}
+        self.remote = Remote()
         self.songs = SongMemory(os.path.join(DATA_DIR, "songs.json"))
         self.show, self.track, self._music, self._music_at, self._heard, self._mv = MusicShow(), BeatTracker() if HAS_AUDIO else None, {}, 0.0, 0.0, {}
         self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
@@ -1942,6 +2600,48 @@ class Api:
         except Exception as e:
             log(f"Opening file: {type(e).__name__}: {e}")
             return {"ok": False, "error": "Can't read this file"}
+
+    def remote_set(self, on):
+        if on: self.remote.start()
+        else: self.remote.stop()
+        return self.remote.info()
+
+    def remote_info(self): return self.remote.info()
+
+    def remote_sync(self, st="", lv=""): return self.remote.sync(st, lv)
+
+    def room_open(self):
+        """Laat een scan of 3D-bestand kiezen en maakt er een zaal van."""
+        try:
+            if not HAS_AUDIO: raise RoomError("This needs the full VibeDMX.exe.")
+            path = file_dialog(False, "room")
+            if not path: return {"ok": False, "cancel": True}
+            d = room_build(*RoomReader.read(path)); d["name"] = os.path.splitext(os.path.basename(path))[0][:40]
+            log(f"Room: {d['n']} points, {d['w']} x {d['d']} x {d['h']} m"); self.room_keep(d)
+            return {"ok": True, "room": d}
+        except RoomError as e: return {"ok": False, "error": str(e)}
+        except MemoryError: return {"ok": False, "error": "This file is too big for this computer. Export a smaller one."}
+        except Exception as e:
+            log(f"Room file: {type(e).__name__}: {e}")
+            return {"ok": False, "error": "Can't read this file. Export it again as GLB, OBJ or PLY."}
+
+    def room_keep(self, d):
+        try:
+            with self._file_lock:
+                with open(ROOM_FILE + ".tmp", "w", encoding="utf-8") as f: json.dump(d, f)
+                os.replace(ROOM_FILE + ".tmp", ROOM_FILE)
+            return True
+        except Exception as e: log(f"Room not saved: {type(e).__name__}"); return False
+
+    def room_get(self):
+        try:
+            with open(ROOM_FILE, encoding="utf-8") as f: return json.load(f)
+        except (OSError, ValueError): return None
+
+    def room_drop(self):
+        try: os.replace(ROOM_FILE, ROOM_FILE + ".old")
+        except OSError: pass
+        return True
 
     def keep_copy(self):
         """Huidige gegevens apart zetten voordat een backup ze vervangt."""
