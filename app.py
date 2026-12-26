@@ -1,4 +1,4 @@
-APP_VERSION = "v4.22.0"
+APP_VERSION = "v4.24.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -2138,7 +2138,7 @@ class Api:
                 if z:
                     new, ins = zone_keep(z, cur, old)
                     if ins: self._zin.add(s)
-                    elif s in self._zin: cur = list(new)
+                    elif s in self._zin: cur = [c + max(-v * dt, min(v * dt, w - c)) for c, w, v in zip(old, new, (110, 150))]
                 self._mv[s] = cur
                 for role, v in (("Pan", cur[0]), ("Tilt", cur[1])):
                     if role + " Fine" in chs: ov[s + chs.index(role)], ov[s + chs.index(role + " Fine")] = int(v), int((v % 1) * 255)
