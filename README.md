@@ -12,13 +12,16 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Stage files:** save your stage as a `.vibestage` file and open it on another PC.
 - **Show builder:** put looks, a color per light, positions, effects and smoke on a timeline, accurate to 0.1 second. Several things can run at the same time.
 - **Aim points:** pick a spot on stage and let your moving heads shine on it.
+- **Lasers:** readable buttons for every channel of 83 lasers and laser bars, such as color, pattern, rotation and programs.
 - **Fixture library:** almost 1,800 fixtures with their DMX modes and a 3D model for every type of light, plus a builder for your own.
 - **Touch FX:** big touch buttons for strobe, blinder, blackout, smoke and other special effects, on top of whatever is running.
 - **Live FX:** color, movement and beam effects, optionally synced to the BPM.
 - **Music sync:** follows the tempo, energy and drops of any song on your PC, with colors from the album art. Patterns, colors and movement keep changing.
+- **Learns your songs:** play a song once from start to finish and VibeDMX remembers where the breaks and drops are. Next time it builds up to the drop.
 - **Playbacks:** 8 faders with cue lists, GO and Flash buttons, and a command line like `1 thru 4 at 50`.
+- **Gobos:** every gobo of your light as a button with its picture, plus shake, rotation and prism, for almost 450 lights. The pattern shows up in the 3D view.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
-- **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list.
+- **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list. The command guide is under **⚙️ Settings** too.
 
 ![Show builder with timeline](docs/show-builder.png)
 
@@ -28,7 +31,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 
 1. Download `VibeDMX.exe` and start it.
 2. Connect your USB-DMX interface and click **Scan USB**. Supported: uDMX, Open DMX and Enttec DMX USB Pro.
-3. Open **Fixture Studio**, search for your light, choose the same number of channels as on the light itself, and click **+ In show**.
+3. Open **Setup > Fixture Studio**, search for your light, choose the same number of channels as on the light itself, and click **+ In show**.
 4. Set your light to the DMX address the app shows.
 
 **First time using uDMX?** Open **⚙️ Settings > USB driver**, choose your uDMX and click **Install driver**. This needs Windows 8 or newer. It uses the WinUSB driver that is already part of Windows. If that doesn't work, use [Zadig](https://zadig.akeo.ie): choose *Options > List All Devices*, select uDMX, pick `WinUSB` and click *Install Driver*.

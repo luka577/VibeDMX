@@ -1,5 +1,5 @@
-APP_VERSION = "v4.14.1"
-import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
+APP_VERSION = "v4.15.0"
+import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -645,6 +645,7 @@ class BeatTracker:
         self.fast, self.slow, self.top = np.zeros(4), np.zeros(4), np.full(4, 1e-4)
         self.bands, self.bass_s, self.low_since, self.drop = [0.0] * 4, 0.0, 0.0, 0.0
         self.level, self.loud, self.peak, self.kick_at, self.kmax, self.amax = 1, 0.0, 1e-4, 0.0, 0.0, 0.0
+        self.hint, self.spec, self.rms, self.hit = 0.0, None, 0.0, 0.0  # hint = tempo dat we al kennen
 
     LEAD = 0.035  # geluid komt via Windows iets later binnen dan je het hoort
 
@@ -675,6 +676,7 @@ class BeatTracker:
             elif now - self.low_since < 2.5: self.low_since = 0.0
 # Druk of rustig: hoe hard het nu is vergeleken met de rest van het liedje, en of er een kick is
         rms = float(np.sqrt(np.mean(np.square(data))))
+        self.spec, self.rms, self.hit = m, rms, kick
         self.loud += (rms - self.loud) * min(1, k / 1.6)
         if self.count > self.fps * 2: self.peak = max(self.peak * (1 - k / 90), self.loud)
         self.kmax = max(self.kmax * (1 - k / 20), kick)
@@ -700,6 +702,7 @@ class BeatTracker:
         at = lambda x: np.interp(x, np.arange(L), ac)
         score = at(lag) + 0.7 * at(2 * lag) + 0.5 * at(4 * lag) - 0.35 * at(1.5 * lag)
         score = score * np.exp(-0.5 * (np.log2(grid / 124.0) / 0.55) ** 2)
+        if self.hint: score = score * (1 + 0.8 * np.exp(-0.5 * (np.log2(grid / self.hint) / 0.02) ** 2))
         i = int(np.argmax(score)); new, conf = float(grid[i]), float(score[i])
         # fijner: een lange afstand (8 tellen) meet het tempo preciezer
         fine = np.arange(new - 1.5, new + 1.5, 0.05); m8 = 8 if self.fps * 480 / new < L * 0.8 else 4
@@ -725,6 +728,259 @@ class BeatTracker:
             self.beat0 += err * (0.5 if abs(err) < per * 0.2 else 1.0)
         else: self.beat0 = want - self.LEAD
 
+class SongMemory:
+    """Leert een liedje terwijl het speelt: hoe het klinkt per 0,1 s. De volgende keer herkent de app
+    waar je in het liedje zit, en weet dan vooraf wanneer het rustig wordt en wanneer de drop komt."""
+    STEP, WIN, MAX = 0.1, 80, 80
+    # tempo's die vooraf bekend zijn, zodat ook de eerste keer meteen klopt
+    TEMPO = ((("take over control", "hills"), 130.0),)
+
+    def __init__(self, path):
+        self.path, self.lock, self.songs = path, threading.RLock(), {}
+        try:
+            with open(path, encoding="utf-8") as f: d = json.load(f)
+            if isinstance(d, dict): self.songs = {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("map"), str)}
+        except (OSError, ValueError): pass
+        self.title = self.cur = ""
+        self.acc, self.acc_t, self.at, self.edges = [], 0.0, 0.0, None
+        self.last_bpm = 0.0
+        self._reset()
+
+    def _reset(self):
+        self.rec, self.map, self.plan = [], None, None
+        self.pos, self.pos_at, self.cand, self.good, self.tried, self.marks = None, 0.0, None, 0.0, 0, []
+        self.pos0, self.fired, self.shift, self.bpm, self.phase, self.hits, self.pk = 0.0, -99.0, 0, 0.0, None, [], 0.0
+
+    @staticmethod
+    def key(title): return re.sub(r"[^\w]+", " ", (title or "").lower()).strip()[:160]
+
+    @staticmethod
+    def pack(a): return base64.b64encode(zlib.compress(np.asarray(a, np.uint8).tobytes(), 6)).decode()
+
+    @staticmethod
+    def unpack(s):
+        a = np.frombuffer(zlib.decompress(base64.b64decode(s)), np.uint8)
+        return a[:len(a) // 10 * 10].reshape(-1, 10)
+
+    def hint(self):
+        """Verwacht tempo van dit liedje, 0 als het onbekend is."""
+        k = self.key(self.title); s = self.songs.get(k)
+        if s and s.get("bpm"): return float(s["bpm"])
+        return next((b for words, b in self.TEMPO if all(w in k for w in words)), 0.0)
+
+    def _load(self):
+        s = self.songs.get(self.cur)
+        if not s: return
+        try:
+            self.map = self.unpack(s["map"]); self.marks = [float(x) for x in s.get("marks") or []]
+            self.bpm = float(s.get("bpm") or 0)
+            self.phase = float(s["phase"]) if s.get("phase") is not None and self.bpm > 40 else None
+            self.plan = self._plan()
+        except Exception as e: log(f"Song memory: {type(e).__name__}"); self.map = self.plan = None
+
+    def _write(self):
+        try:
+            with self.lock:
+                if len(self.songs) > self.MAX:
+                    for k in sorted(self.songs, key=lambda k: self.songs[k].get("at", 0))[:len(self.songs) - self.MAX]: del self.songs[k]
+                with open(self.path + ".tmp", "w", encoding="utf-8") as f: json.dump(self.songs, f)
+                os.replace(self.path + ".tmp", self.path)
+        except OSError as e: log(f"Song memory not saved: {e}")
+
+    def finish(self, bpm=0.0, cut=10):
+        """Bewaart wat er gehoord is, als dat meer is dan wat we al hadden."""
+        r = self.rec[:len(self.rec) - cut] if cut else self.rec
+        if self.cur and len(r) >= 450 and (self.map is None or len(r) > len(self.map) * 1.1):
+            marks = [m - self.shift * self.STEP for m in self.marks] if self.map is not None else self.marks
+            tempo, phase = self.fit([h for h in self.hits if h[0] < len(r) * self.STEP], bpm or self.bpm)
+            with self.lock: self.songs[self.cur] = {"map": self.pack(r), "bpm": round(tempo, 3), "phase": phase, "marks": [round(m, 2) for m in marks if m >= 0], "at": int(time.time())}
+            threading.Thread(target=self._write, daemon=True).start()
+            log(f"Song learned: {len(r) // 10} s, {bpm:.1f} BPM")
+        self.rec, self.hits = [], []
+
+    def close(self):
+        """Muziek gestopt of uitgezet: bewaar wat er geleerd is."""
+        with self.lock:
+            if self.cur: self.finish(self.last_bpm, 0); self._reset(); self.cur = ""
+
+    @staticmethod
+    def fit(hits, bpm):
+        """Legt een vast ritme over alle kicks van het liedje: (tempo, eerste tel) of (tempo, None) als het zweeft."""
+        if len(hits) < 24 or bpm < 40: return bpm, None
+        t, w = np.array(hits).T; b = np.arange(bpm - 0.8, bpm + 0.8, 0.01)
+        e = w * np.exp(2j * np.pi * np.outer(b / 60, t)); z, tot, good = 0, 0, 0
+        # stukken met een duidelijke kick tellen; een snel doorlopende bas zegt niets over de tel
+        for k in range(int(t[-1] // 8) + 1):
+            m = (t >= k * 8) & (t < k * 8 + 8)
+            if m.sum() < 6: continue
+            q = e[:, m].sum(1) / w[m].sum(); g = float(np.abs(q).max())
+            if g > 0.6: z, tot, good = z + q * g * g, tot + g ** 3, good + 1
+        if good < 3: return bpm, None
+        z = z / tot; i = int(np.argmax(np.abs(z)))
+        if abs(z[i]) < 0.7: return bpm, None
+        x = float(b[i]); return x, round(float(np.angle(z[i])) / (2 * np.pi) * 60 / x - BeatTracker.LEAD, 4)
+
+    def _plan(self):
+        lv, drops = self.analyse(self.map, self.marks)
+        if self.phase is not None: per = 60 / self.bpm; drops = [(self.phase + per * round((t - self.phase) / per), b) for t, b in drops]
+        return lv, drops
+
+    def clock(self, now):
+        """(tempo, plek binnen de tel 0-1) volgens het geleerde liedje, of None."""
+        with self.lock:
+            p = self.where(now)
+            return (self.bpm, (p - self.phase) * self.bpm / 60 % 1.0) if p is not None and self.phase is not None else None
+
+    def forget(self):
+        with self.lock:
+            had = self.songs.pop(self.cur, None) is not None
+            self._reset()
+        if had: self._write()
+        return True
+
+    def mark(self, now):
+        """De gebruiker wijst zelf de drop aan."""
+        with self.lock:
+            p = self.where(now)
+            if p is None:
+                if self.map is not None or not self.rec: return False
+                p = len(self.rec) * self.STEP
+            self.marks = [m for m in self.marks if abs(m - p) > 4] + [max(0.0, p - 0.15)]
+            if self.map is not None:
+                self.plan = self._plan(); self.songs[self.cur]["marks"] = [round(m, 2) for m in self.marks]; self.fired = p
+        if self.map is not None: threading.Thread(target=self._write, daemon=True).start()
+        return True
+
+    def feed(self, m, rms, kick, now, bpm=0.0):
+        """m = spectrum van een blok geluid."""
+        with self.lock:
+            k = self.key(self.title)
+            if k != self.cur:
+                self.finish(self.last_bpm); self._reset(); self.cur = k; self._load(); bpm = 0.0
+            if not k: return
+            if bpm: self.last_bpm = bpm
+            if self.edges is None: self.edges = [(1, 4), (4, 8), (8, 16), (16, 32), (32, 64), (64, 120), (120, 230), (230, 420)]
+            gap = now - self.at if self.at else 0; self.at = now
+            if 0.25 < gap < 1.5: self.rec += [self.rec[-1] * 0 if self.rec else np.zeros(10, np.uint8)] * int(gap / self.STEP); self.acc = []
+            if not self.acc: self.acc_t = now if not self.rec or gap > 0.25 else self.acc_t
+            if kick > 0.25 and kick > self.pk * 1.6: self.hits.append((len(self.rec) * self.STEP + now - self.acc_t, min(kick, 2.0)))
+            self.pk = max(kick, self.pk * 0.8)
+            self.acc.append([float(m[a:b].mean()) for a, b in self.edges] + [rms, kick])
+            if now - self.acc_t < self.STEP: return
+            a = np.array(self.acc); self.acc = []; self.acc_t += self.STEP
+            if now - self.acc_t > self.STEP: self.acc_t = now
+            f = np.concatenate([(np.log(a[:, :8].mean(0) + 1e-4) + 9.3) * 20, [(20 * np.log10(a[:, 8].mean() + 1e-5) + 100) * 2.5, a[:, 9].max() * 90]])
+            self.rec.append(np.clip(np.round(f), 0, 255).astype(np.uint8))
+            n = len(self.rec)
+            if n > 7200: self.rec, self.hits = self.rec[-600:], []
+            if self.map is not None and n >= 50 and n % 5 == 0: self._locate(now, bpm)
+            elif self.map is None and n > 900 and n % 20 == 0:
+                # zelfde liedje opnieuw begonnen (herhalen staat aan)
+                sc = self._match(np.array(self.rec[:225]), np.array(self.rec[-200:]))
+                if len(sc) and sc.max() > 0.9:
+                    cut = 200 + int(np.argmax(sc)); keep = self.rec[-cut:]; mk = self.marks
+                    self.finish(bpm, cut); self._reset(); self.marks = mk; self._load(); self.rec = keep
+
+    @staticmethod
+    def _match(S, F):
+        """Gelijkenis (-1 tot 1) van stukje F met elke plek in S."""
+        n = len(F)
+        if len(S) < n or n < 3: return np.zeros(0)
+        def soft(a):
+            a = a[:, :8].astype(float); a[1:-1] = (a[:-2] + 2 * a[1:-1] + a[2:]) / 4; return a
+        S, F = soft(S), soft(F)
+        num, den = np.zeros(len(S) - n + 1), np.zeros(len(S) - n + 1); fz = F - F.mean(0)
+        for b in range(8):
+            s = S[:, b]; num += np.correlate(s, fz[:, b], "valid")
+            c1, c2 = np.concatenate([[0], np.cumsum(s)]), np.concatenate([[0], np.cumsum(s * s)])
+            den += (c2[n:] - c2[:-n]) - (c1[n:] - c1[:-n]) ** 2 / n
+        return num / np.sqrt(np.maximum(den, 1e-6) * max(1e-6, float((fz * fz).sum())))
+
+    def _locate(self, now, bpm):
+        n = min(self.WIN, len(self.rec)); sc = self._match(self.map, np.array(self.rec[-n:]))
+        if not len(sc): return
+        def top(i):
+            # tussen twee stapjes in schatten
+            if 0 < i < len(sc) - 1:
+                a, b, c = sc[i - 1], sc[i], sc[i + 1]; d = a - 2 * b + c
+                if d < 0: return i + max(-0.5, min(0.5, 0.5 * (a - c) / d))
+            return float(i)
+        best, bi = float(sc.max()), int(np.argmax(sc)); old = self.where(now)
+        if old is not None:
+            e = int(round(old / self.STEP)) - n; lo, hi = max(0, e - 3), e + 4
+            if lo < len(sc) and hi > 0 and float(sc[lo:hi].max()) > max(0.55, best - 0.12):
+                p = (top(lo + int(np.argmax(sc[lo:hi]))) + n) * self.STEP; self.pos, self.pos_at, self.good = old + (p - old) * 0.4, now, now; self.pos0 = self.pos
+                return
+            if now - self.good < 2.5 or e >= len(sc) and now - self.good < 6: return
+        if best < 0.75: self.pos = None; self.cand = None; return
+        # lijkt het op meer plekken? kies de plek die past bij hoe lang het liedje al speelt
+        idx = np.nonzero(sc > best - 0.03)[0]
+        if old is None and not self.tried: bi = int(idx[np.argmin(np.abs(idx + n - len(self.rec)))]); lo = max(0, bi - 3); bi = lo + int(np.argmax(sc[lo:bi + 4]))
+        p = (top(bi) + n) * self.STEP
+        if self.cand and abs(self.cand[0] + now - self.cand[1] - p) < 0.25:
+            if self.tried and abs(self.pos0 + now - self.pos_at - p) > 1.5: keep = self.rec[-n:]; self.finish(bpm, n); self.rec = keep
+            self.tried += 1; self.pos, self.pos0, self.pos_at, self.good, self.cand = p, p, now, now, None; self.fired = -99.0
+            self.shift = int(round(p / self.STEP)) - len(self.rec)
+        else: self.cand = (p, now)
+
+    def where(self, now):
+        """Plek in het liedje in seconden, of None."""
+        return self.pos + now - self.pos_at if self.pos is not None and now - self.pos_at < 1.6 else None
+
+    @classmethod
+    def analyse(cls, a, marks=()):
+        """Zoekt rustige en drukke stukken en de drops. Geeft (niveaus per 0,1 s, [(drop, opbouw in s)])."""
+        x = a.astype(float); n = len(x)
+        sm = lambda v, w: np.convolve(np.pad(v, (w // 2, w - 1 - w // 2), "edge"), np.ones(w) / w, "valid")
+        amp = np.exp(x[:, :2] / 20).sum(1); bass = sm(amp, 9); ref = np.percentile(bass, 85) + 1e-9
+        loud = sm(10 ** ((x[:, 8] / 2.5 - 100) / 20), 20); lr = np.percentile(loud, 92) + 1e-9
+        on = bass > ref * 0.38
+        def tidy(v, w):
+            # korte stukjes horen bij wat ervoor kwam
+            v = v.copy(); i = 0
+            while i < n:
+                j = i
+                while j < n and v[j] == v[i]: j += 1
+                if j - i < w and i > 0: v[i:j] = v[i - 1]
+                i = j
+            return v
+        on = tidy(on.astype(int), 15); q = loud / lr
+        lv = np.where(on == 0, 0, np.where(q > 0.72, 2, 1)); lv = tidy(lv, 35)
+        drops = []; i = 1
+        while i < n:
+            if on[i] and not on[i - 1]:
+                j = i - 1
+                while j > 0 and not on[j - 1]: j -= 1
+                after = q[i + 5:i + 60]
+                if i - j >= 25 and j > 0 and len(after) > 20 and on[i:i + 40].mean() > 0.9 and after.mean() > 0.6:
+                    # precies: eerste stapje waarop de bas er vol in komt
+                    w = amp[max(0, i - 8):i + 12]; t = max(0, i - 8) + int(np.argmax(w > np.percentile(amp[i:i + 40], 80) * 0.6))
+                    drops.append((t * cls.STEP, min(12.0, (i - j) * cls.STEP)))
+            i += 1
+        for m in marks: drops = [d for d in drops if abs(d[0] - m) > 4] + [(m, 8.0)]
+        drops.sort()
+        for t, _ in drops: k = int(t / cls.STEP); lv[k:k + 80] = 2
+        return lv, drops
+
+    def guide(self, now, beat, bpm):
+        """(niveau, drop nu?, tellen tot de drop of None) of None als we de plek niet weten."""
+        with self.lock:
+            p = self.where(now)
+            if p is None or self.plan is None: return None
+            lv, drops = self.plan; i = int((p + 0.2) / self.STEP); level, hit, left = int(lv[max(0, min(len(lv) - 1, i))]), False, None
+            for t, build in drops:
+                if t == self.fired or t < p - 0.6 or t > p + 12: continue
+                L = round(beat + (t - p) * bpm / 60) - beat
+                if L <= 0.02: self.fired, hit, level = t, True, 2
+                elif L <= min(16, build * bpm / 60): left = L
+                break
+            return level, hit, left
+
+    def info(self, now):
+        p = self.where(now); d = self.plan[1] if self.plan else []
+        nxt = next((t - p for t, _ in d if p is not None and t > p), None)
+        return {"on": bool(self.cur), "known": self.map is not None, "found": p is not None, "sec": len(self.rec) // 10, "drops": len(d), "next": round(nxt, 1) if nxt is not None else None}
+
 class MusicShow:
     """Kiest per stukje muziek een ander patroon, andere kleuren en een andere beweging."""
     CALM = ["breathe", "wave", "solo", "drift"]
@@ -741,7 +997,7 @@ class MusicShow:
         self.pat, self.move, self.level = "breathe", "still", 0
         self.cols, self.pal = [(255, 0, 100), (0, 200, 255)], [(255, 0, 100), (0, 200, 255), (150, 0, 255)]
         self.o, self.mo, self.flash, self.force = {"dir": 1, "div": 1.0, "order": 0, "w": 1, "salt": 1}, {"m": 1, "salt": 1}, -9.0, False
-        self.held = 0.0
+        self.held, self.build = 0.0, None
 
     def new_song(self, pal, song=""):
         self.pal = [tuple(c) for c in pal]
@@ -776,9 +1032,9 @@ class MusicShow:
         x = __import__("math").sin(a * 127.1 + b * 311.7 + 7.3) * 43758.5453
         return x - __import__("math").floor(x)
 
-    def step(self, now, bpm, beat_float, level, drop, style="auto", every=16):
+    def step(self, now, bpm, beat_float, level, drop, style="auto", every=16, sure=False, build=None):
         """Schuift de tijd op. beat_float loopt door met de muziek mee."""
-        self.t, self.bpm = now, bpm
+        self.t, self.bpm, self.build = now, bpm, build if style != "calm" else None
         jump = beat_float < self.beat - 8 or beat_float > self.beat + 32
         self.beat = beat_float
         if jump: self.next = self.next_move = self.beat
@@ -786,9 +1042,9 @@ class MusicShow:
         # pas wisselen als het echt rustiger of drukker is, niet bij elke hapering
         if lv != self.level:
             if not self.held: self.held = now
-            if now - self.held > (1.2 if lv > self.level else 2.5): self.level, self.held, self.force, self.next_move = lv, 0.0, True, 0.0
+            if sure or now - self.held > (1.2 if lv > self.level else 2.5): self.level, self.held, self.force, self.next_move = lv, 0.0, True, 0.0
         else: self.held = 0.0
-        if drop and style != "calm" and now - self.flash > 8:
+        if drop and style != "calm" and now - self.flash > (3 if sure else 8):
             self.flash, self.level, self.force = now, max(1, lv) if style == "calm" else 2, True
         if self.force or self.beat >= self.next: self.force = False; self._change(every)
 
@@ -821,6 +1077,11 @@ class MusicShow:
             elif p == "spectrum": v = bands[min(3, int(u * 4))]; c, l = mix(c0, c1, u), 0.08 + 0.92 * v ** 1.4
             elif p == "sparkle": q = self._rnd(i + 1, math.floor(self.beat * 4) + o["salt"]); c, l = ((255, 255, 255) if q > 0.86 else (c0 if q > 0.4 else c1)), (1.0 if q > 0.62 else 0.12 + 0.25 * hit)
             else: q = self._rnd(i + 1, s + o["salt"]) < 0.5; c, l = (c0 if s % 2 else c1), (hit if q else 0.0) * 0.95 + 0.05
+            if self.build:
+                # opbouw: steeds sneller en witter, en de laatste tel alles donker
+                B = self.build; k = 1 - B / 16.0; q = 1 if B > 8 else (2 if B > 4 else 4)
+                if B <= 1: l = 0.0
+                else: c, l = mix(c0, (255, 255, 255), k * k), (0.3 + 0.7 * k) * (1 - 0.75 * ((B * q) % 1.0 < 0.5)) if (j + int(B * q)) % 2 == 0 or B > 12 else 0.04
             f = self.t - self.flash
             if f < 0.9: k = max(0.0, 1 - f / 0.9); c, l = mix(c, (255, 255, 255), k), max(l, k)
             res.append((c, max(0.0, min(1.0, l))))
@@ -843,6 +1104,7 @@ class MusicShow:
             elif m == "fig8": x, y = 0.7 * math.sin(a / 8 + u * 2), 0.6 * math.sin(a / 4 + u * 4)
             elif m == "cross": q = 1 if int(b // 4) % 2 else -1; x, y = side * q * 0.8, 0.3
             else: k = int(b // 4) + s["salt"]; x, y = (self._rnd(3, k) * 2 - 1) * (side if s["m"] > 0 else 1), (self._rnd(5, k) * 2 - 1) * 0.7
+            if self.build: k = min(1.0, (16 - self.build) / 8.0); x, y = x * (1 - k) + (u - 0.5) * 0.5 * k, y * (1 - k) + 0.9 * k
             out.append((x * amp, y * amp))
         return out
 
@@ -856,6 +1118,7 @@ class Api:
         self.usb_lock = threading.Lock()
         self._file_lock = threading.Lock()
         self._drv = {"busy": False, "msg": ""}
+        self.songs = SongMemory(os.path.join(DATA_DIR, "songs.json"))
         self.show, self.track, self._music, self._music_at, self._heard, self._mv = MusicShow(), BeatTracker() if HAS_AUDIO else None, {}, 0.0, 0.0, {}
         self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
@@ -1013,6 +1276,7 @@ class Api:
 
     def toggle_beat_sync(self):
         self.beat_sync = not self.beat_sync
+        if not self.beat_sync: self.songs.close()
         self.show.force = True
         return self.beat_sync
 
@@ -1023,9 +1287,13 @@ class Api:
         s, t = self.show, self.track
         if not self.beat_sync: return None
         heard = time.time() - self._heard < 1.5
-        return {"ov": {str(k): v for k, v in self._music.items()}, "bpm": round(t.bpm) if t and t.bpm else 0, "beat": round(s.beat, 3), "heard": heard, "name": s.NAMES.get("drop" if time.time() - s.flash < 1 else s.pat, s.pat), "level": s.level}
+        return {"ov": {str(k): v for k, v in self._music.items()}, "bpm": round(t.bpm) if t and t.bpm else 0, "beat": round(s.beat, 3), "heard": heard, "name": s.NAMES.get("drop" if time.time() - s.flash < 1 else s.pat, s.pat), "level": s.level, "song": self.songs.info(time.time()), "build": round(s.build, 1) if s.build else 0}
 
     def music_next(self): self.show.force = True
+
+    def song_mark(self): return bool(self.beat_sync and self.songs.mark(time.time()))
+
+    def song_forget(self): return self.songs.forget()
 
     @staticmethod
     def _lamp_values(chs, rgb, lv, wheel=None, motor=0):
@@ -1068,12 +1336,12 @@ class Api:
             res.append((f, s, chs))
         return res
 
-    def _music_frame(self, now, beat, bpm, level, drop, dt):
+    def _music_frame(self, now, beat, bpm, level, drop, dt, sure=False, build=None):
         L, info = self._music_lamps(), self.data.get("lib_info") or {}
         num = lambda v, d: v if isinstance(v, (int, float)) and not isinstance(v, bool) else d
         try: every = max(4, min(64, int(self._cfg("musEvery", 16))))
         except (TypeError, ValueError): every = 16
-        self.show.step(now, bpm, beat, level, drop, self._cfg("musStyle", "auto"), every)
+        self.show.step(now, bpm, beat, level, drop, self._cfg("musStyle", "auto"), every, sure, build)
         cols = self.show.lamps([num(f.get("x"), 0.5) for f, _, _ in L], [num(f.get("y"), 0.5) for f, _, _ in L], self.track.bands if self.track else [0.5] * 4)
         ov, best = {}, 0.0
         for (f, s, chs), (rgb, lv) in zip(L, cols):
@@ -1193,6 +1461,7 @@ class Api:
                     except Exception as e:
                         media_fail += 1; log(f"Windows media not available: {type(e).__name__}: {e}")
                 if song:
+                    self.songs.title = song
                     self._show_song(playing, song)
                     if song != last:
                         last = song
@@ -1217,6 +1486,7 @@ class Api:
                     if r:
                         playing, song, url, _ = r
                         if song:
+                            self.songs.title = song
                             self._show_song(playing, song)
                             if song != last:
                                 last = song
@@ -1249,9 +1519,14 @@ class Api:
                         if len(data) != 1024: continue
                         if float(np.abs(data).max()) > 0.0006:
                             quiet = self._heard = now
-                            self.track.feed(data, now)
+                            t, h = self.track, self.songs.hint()
+                            if h != t.hint:
+                                t.hint = h
+                                if h: t.bpm, t.cand = h, (0.0, 0)
+                            t.feed(data, now)
+                            self.songs.feed(t.spec, t.rms, t.hit, now, t.bpm)
                         # Lang stil: opnieuw openen, misschien is er een andere luidspreker gekozen
-                        elif now - quiet > 8: break
+                        elif now - quiet > 8: self.songs.close(); break
             except Exception as e:
                 log(f"Audio capture interrupted: {type(e).__name__}: {e}")
                 time.sleep(2)
@@ -1266,16 +1541,21 @@ class Api:
                 now = time.time(); dt = min(0.2, now - last); last = now
                 t = self.track; heard = t is not None and now - self._heard < 1.5
                 bpm = t.bpm if t is not None and t.bpm else 122.0
+                sure, build, known = False, None, self.songs.clock(now) if heard else None
+                if known: bpm = known[0]
                 beat += dt * bpm / 60
                 if heard and t.bpm and t.beat0:
                     # Klok zachtjes gelijk trekken met de echte tel
                     err = ((now - t.beat0) * bpm / 60 - beat + 0.5) % 1.0 - 0.5
+                    if known: err = (known[1] - beat + 0.5) % 1.0 - 0.5
                     beat += err * (0.12 if abs(err) < 0.25 else 0.35)
                     level, drop = t.level, now - t.drop < 0.15
+                    g = self.songs.guide(now, beat, bpm)
+                    if g: level, drop, build = g; sure = True
                 elif self.track_title.startswith("⏸"): level, drop = 0, False
                 # Muziek speelt ergens anders (bijvoorbeeld op je telefoon): rustig blijven afwisselen
                 else: level, drop = 1 + (int(beat // 32) % 3 == 2), False
-                self._music_frame(now, beat, bpm, level, drop, dt)
+                self._music_frame(now, beat, bpm, level, drop, dt, sure, build)
             except Exception as e:
                 log(f"Music show: {type(e).__name__}: {e}"); time.sleep(0.5)
             time.sleep(0.022)
