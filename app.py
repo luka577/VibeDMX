@@ -1,4 +1,4 @@
-APP_VERSION = "v4.21.0"
+APP_VERSION = "v4.22.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -610,7 +610,7 @@ def driver_elevated(action, inst):
 class _OpenFile(ctypes.Structure):
     _fields_ = [("lStructSize", ctypes.c_uint32), ("hwndOwner", ctypes.c_void_p), ("hInstance", ctypes.c_void_p), ("lpstrFilter", ctypes.c_void_p), ("lpstrCustomFilter", ctypes.c_void_p), ("nMaxCustFilter", ctypes.c_uint32), ("nFilterIndex", ctypes.c_uint32), ("lpstrFile", ctypes.c_void_p), ("nMaxFile", ctypes.c_uint32), ("lpstrFileTitle", ctypes.c_void_p), ("nMaxFileTitle", ctypes.c_uint32), ("lpstrInitialDir", ctypes.c_wchar_p), ("lpstrTitle", ctypes.c_wchar_p), ("Flags", ctypes.c_uint32), ("nFileOffset", ctypes.c_uint16), ("nFileExtension", ctypes.c_uint16), ("lpstrDefExt", ctypes.c_wchar_p), ("lCustData", ctypes.c_size_t), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", ctypes.c_wchar_p), ("pvReserved", ctypes.c_void_p), ("dwReserved", ctypes.c_uint32), ("FlagsEx", ctypes.c_uint32)]
 
-FILE_KINDS = {"room": ("Room scan or 3D file", "glb;*.gltf;*.obj;*.ply;*.stl;*.las;*.xyz;*.pts;*.zip"), "backup": ("VibeDMX backup", "json"), "stage": ("VibeDMX stage", "vibestage")}
+FILE_KINDS = {"room": ("Room scan or 3D file", "glb;*.gltf;*.obj;*.ply;*.stl;*.las;*.xyz;*.pts;*.zip"), "backup": ("VibeDMX backup", "json"), "stage": ("VibeDMX stage", "vibestage"), "prices": ("Price list", "xlsx;*.csv;*.txt;*.tsv")}
 
 def file_dialog(save, kind, name=""):
     """Het gewone venster van Windows. Geeft een pad, "" bij annuleren, of een fout."""
@@ -1816,6 +1816,72 @@ class MusicShow:
             out.append((x * amp, y * amp))
         return out
 
+def plain_text(path):
+    with open(path, "rb") as f: b = f.read()
+    for c in (["utf-16"] if b[:2] in (b"\xff\xfe", b"\xfe\xff") else []) + ["utf-8-sig", "cp1252"]:
+        try: return b.decode(c)
+        except UnicodeDecodeError: pass
+    return b.decode("latin-1")
+
+def xlsx_text(path):
+    """Eerste blad met inhoud van een Excel-bestand als regels met tabs."""
+    import zipfile
+    un = lambda s: re.sub(r"&#(x?)([0-9a-fA-F]+);", lambda m: chr(int(m.group(2), 16 if m.group(1) else 10)), s).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'").replace("&amp;", "&")
+    txt = lambda x: un("".join(re.findall(r"<(?:\w+:)?t(?:\s[^>]*)?>(.*?)</(?:\w+:)?t>", re.sub(r"<(?:\w+:)?rPh.*?</(?:\w+:)?rPh>", "", x, flags=re.S), re.S)))
+    with zipfile.ZipFile(path) as z:
+        n = z.namelist()
+        if sum(i.file_size for i in z.infolist()) > 200000000: raise ValueError("too big")
+        rd = lambda k: z.read(k).decode("utf-8", "replace")
+        S = [txt(x) for x in re.findall(r"<(?:\w+:)?si>(.*?)</(?:\w+:)?si>", rd("xl/sharedStrings.xml"), re.S)] if "xl/sharedStrings.xml" in n else []
+        best = ""
+        for k in sorted((q for q in n if re.match(r"xl/worksheets/sheet\d+\.xml$", q)), key=lambda q: int(re.findall(r"\d+", q)[0])):
+            out = []
+            for row in re.findall(r"<(?:\w+:)?row\b[^>]*>(.*?)</(?:\w+:)?row>", rd(k), re.S):
+                C = {}
+                for at, body in re.findall(r"<(?:\w+:)?c\b([^>]*?)(?:/>|>(.*?)</(?:\w+:)?c>)", row, re.S):
+                    m = re.search(r'\br="([A-Z]+)', at); c = 0
+                    for ch in (m.group(1) if m else ""): c = c * 26 + ord(ch) - 64
+                    c = c or max(C or [0]) + 1; t = re.search(r'\bt="(\w+)"', at); t = t.group(1) if t else "n"; v = re.search(r"<(?:\w+:)?v>(.*?)</(?:\w+:)?v>", body or "", re.S); v = un(v.group(1)) if v else ""
+                    if t == "s" and v: v = S[int(v)] if int(v) < len(S) else ""
+                    elif t == "inlineStr": v = txt(body or "")
+                    elif t == "n" and v:
+                        try: f = float(v); v = "%d.00" % f if f == int(f) else "%.2f" % f
+                        except ValueError: pass
+                    if c < 200: C[c] = re.sub(r"[\t\r\n]+", " ", v).strip()
+                if any(C.values()): out.append("\t".join(C.get(i, "") for i in range(1, max(C) + 1)))
+            s = "\n".join(out)
+            if s.count("\n") > best.count("\n") or not best: best = s
+        return best
+
+def zone_aim(z, x, y, cur):
+    """Pan en tilt naar een plek (-1..1) op de vrije dansvloer van deze lamp, zo dicht mogelijk bij de huidige stand."""
+    import math
+    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z
+    u = (u0 + u1) / 2 + max(-1.0, min(1.0, x)) * (u1 - u0) / 2; v = (v0 + v1) / 2 + max(-1.0, min(1.0, y)) * (v1 - v0) / 2; a, b = u * hw, v * hd
+    dx, dy, dz = cx + a * math.cos(ro) + b * math.sin(ro) - ox, -oy, cz - a * math.sin(ro) + b * math.cos(ro) - oz
+    n = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if n < 0.05: return None
+    th, ph, best, cost = math.degrees(math.acos(max(-1.0, min(1.0, -dy / n)))), math.degrees(math.atan2(dx, dz)), None, 1e9
+    for m in (0, 1):
+        for k in range(-2, 3):
+            pn = 128 + sp * ((ph + 180 if m else ph) + 360 * k - ar) / rp * 255
+            for q in (-1, 0, 1):
+                tl = 128 + st * ((-th if m else th) + 360 * q - at) / rt * 255
+                if 0 <= pn <= 255 and 0 <= tl <= 255 and abs(pn - cur[0]) + abs(tl - cur[1]) < cost: cost, best = abs(pn - cur[0]) + abs(tl - cur[1]), [pn, tl]
+    if best and th < 3: best[0] = cur[0]
+    return best
+
+def zone_keep(z, new, old):
+    """Onderweg nooit naast de vloer: buiten het vak wordt het dichtstbijzijnde punt erin gekozen. Geeft (stand, zit in het vak)."""
+    import math
+    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z
+    p, t = math.radians(ar + sp * (new[0] - 128) / 255 * rp), math.radians(at + st * (new[1] - 128) / 255 * rt); d = (math.sin(t) * math.sin(p), -math.cos(t), math.sin(t) * math.cos(p))
+    if d[1] > -0.03: return old, None
+    k = oy / -d[1]; a, b = ox + d[0] * k - cx, oz + d[2] * k - cz; u, v = (a * math.cos(ro) - b * math.sin(ro)) / hw, (a * math.sin(ro) + b * math.cos(ro)) / hd
+    if u0 - 0.3 / hw <= u <= u1 + 0.3 / hw and v0 - 0.3 / hd <= v <= v1 + 0.3 / hd: return new, True
+    f = lambda q, lo, hi: (max(lo, min(hi, q)) - (lo + hi) / 2) / max(1e-6, (hi - lo) / 2)
+    return zone_aim(z, f(u, u0, u1), f(v, v0, v1), new) or old, False
+
 class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
@@ -2059,13 +2125,20 @@ class Api:
             if lv > best: best, self.cur_rgb = lv, list(rgb)
         self.beat_level = best
         if self._cfg("musMove", True):
+            zn = self.data.get("zone"); ZL = zn.get("l") if isinstance(zn, dict) and zn.get("on") else None; self._zin = getattr(self, "_zin", None) or set()
             M = sorted([q for q in L if "Pan" in q[2] and "Tilt" in q[2]], key=lambda q: num(q[0].get("x"), 0.5))
             for (f, s, chs), (dx, dy) in zip(M, self.show.moves([0] * len(M))):
                 home, cur = f.get("home") or {}, self._mv.get(s)
                 want = [min(245, max(10, num(home.get("Pan"), 128) + dx * 42)), min(245, max(10, num(home.get("Tilt"), 128) + dy * 30))]
                 if cur is None: cur = [self.dmx[s + chs.index("Pan")] if s + chs.index("Pan") < 512 else 128, self.dmx[s + chs.index("Tilt")] if s + chs.index("Tilt") < 512 else 128]
+                z = ZL.get(str(s + 1)) if isinstance(ZL, dict) else None; z = z if isinstance(z, list) and len(z) == 18 and all(isinstance(q, (int, float)) for q in z) and z[3] and z[4] and z[11] and z[12] else None; old = list(cur)
+                if z: want = zone_aim(z, dx * 1.3, dy * 1.6, cur) or cur
                 # nooit sneller dan een echte moving head aankan
                 cur = [c + max(-v * dt, min(v * dt, w - c)) for c, w, v in zip(cur, want, (110, 150))]
+                if z:
+                    new, ins = zone_keep(z, cur, old)
+                    if ins: self._zin.add(s)
+                    elif s in self._zin: cur = list(new)
                 self._mv[s] = cur
                 for role, v in (("Pan", cur[0]), ("Tilt", cur[1])):
                     if role + " Fine" in chs: ov[s + chs.index(role)], ov[s + chs.index(role + " Fine")] = int(v), int((v % 1) * 255)
@@ -2651,6 +2724,17 @@ class Api:
         except Exception as e:
             log(f"Opening file: {type(e).__name__}: {e}")
             return {"ok": False, "error": "Can't read this file"}
+
+    def prices_open(self):
+        """Prijslijst uit Excel of CSV, als tekst met tabs."""
+        try:
+            path = file_dialog(False, "prices")
+            if not path: return {"ok": False, "cancel": True}
+            if os.path.getsize(path) > 20000000: raise ValueError("too big")
+            return {"ok": True, "text": xlsx_text(path) if path.lower().endswith(".xlsx") else plain_text(path)}
+        except Exception as e:
+            log(f"Price list: {type(e).__name__}: {e}")
+            return {"ok": False, "error": "Can't read this file. Save it as .xlsx or .csv."}
 
     def remote_set(self, on):
         if on: self.remote.start()
