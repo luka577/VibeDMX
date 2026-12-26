@@ -1,4 +1,4 @@
-APP_VERSION = "v4.20.0"
+APP_VERSION = "v4.21.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -643,10 +643,11 @@ ROOM_MAX = 600000000
 class RoomReader:
     """Leest een bestand en geeft (punten n x 3, kleuren n x 3 van 0-255 of None, welke as omhoog wijst)."""
     SAMPLES = 260000
+    mesh, cull, turn = [], [], None
 
     @classmethod
     def read(cls, path):
-        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        cls.mesh, cls.cull, cls.turn = [], [], None; ext = os.path.splitext(path)[1].lower().lstrip(".")
         if ext in ("usdz", "usd", "usdc"): raise RoomError("USDZ can't be opened. In your scan app, export as GLB, OBJ or PLY.")
         if ext == "laz": raise RoomError("LAZ is compressed. Export as LAS, PLY or GLB.")
         if ext == "e57": raise RoomError("E57 can't be opened. Export as PLY, LAS or GLB.")
@@ -685,6 +686,7 @@ class RoomReader:
     @classmethod
     def sample(cls, V, F, C=None, UV=None, FT=None, img=None, base=(190, 190, 190), n=None):
         """Verdeelt punten eerlijk over alle vlakken."""
+        cls.mesh.append((V, F, C, UV, FT, img, base, cls.cull[len(cls.mesh)] if len(cls.mesh) < len(cls.cull) else False))
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]; area = np.linalg.norm(np.cross(b - a, c - a), axis=1); area[~np.isfinite(area)] = 0; tot = area.sum()
         if tot <= 0: return V, np.tile(np.array(base, float), (len(V), 1))
         rng = np.random.RandomState(1); n = n or cls.SAMPLES; i = np.searchsorted(np.cumsum(area) / tot, rng.rand(n)).clip(0, len(F) - 1)
@@ -700,6 +702,7 @@ class RoomReader:
         """Voegt losse stukken samen, elk met punten naar rato van de grootte."""
         area = [float(np.linalg.norm(np.cross(p[0][p[1][:, 1]] - p[0][p[1][:, 0]], p[0][p[1][:, 2]] - p[0][p[1][:, 0]]), axis=1).sum()) for p in parts]; tot = sum(area)
         if not parts or not tot > 0: raise RoomError("There are no surfaces in this file.")
+        if cls.cull: cls.cull = [k for k, a in zip(cls.cull, area) if a > 0]
         out = [cls.sample(*p, n=max(3, int(cls.SAMPLES * a / tot))) for p, a in zip(parts, area) if a > 0]
         return np.concatenate([o[0] for o in out]), np.concatenate([o[1] for o in out])
 
@@ -833,6 +836,8 @@ class RoomReader:
                 p += 8 + n
             g = json.loads(js.decode("utf-8"))
         else: g = json.loads(b.decode("utf-8"))
+        try: cls.turn = int((g.get("asset", {}).get("extras") or {}).get("vibedmx_turn")) % 360
+        except (TypeError, ValueError, AttributeError): pass
         if any("draco" in x or "meshopt" in x for x in g.get("extensionsRequired", [])): raise RoomError("This GLB is compressed. Export without compression, or as OBJ or PLY.")
         def uri(s):
             if s.startswith("data:"): return base64.b64decode(s.split(",", 1)[1])
@@ -870,7 +875,7 @@ class RoomReader:
                     if p.get("mode", 4) == 0: pts.append((V, C if C is not None else np.full((len(V), 3), 190.0))); continue
                     if p.get("mode", 4) != 4: continue
                     F = acc(p["indices"]).astype(int).ravel() if "indices" in p else np.arange(len(V)); F = F[:len(F) // 3 * 3].reshape(-1, 3).clip(0, len(V) - 1); base, img = mat(p.get("material"))
-                    if len(F): parts.append((V, F, C, acc(at["TEXCOORD_0"]) if img is not None and "TEXCOORD_0" in at else None, None, img if "TEXCOORD_0" in at else None, base))
+                    if len(F): cls.cull.append(not (g.get("materials", [])[p["material"]] if p.get("material") is not None else {}).get("doubleSided", False)); F = F[:, ::-1] if np.linalg.det(M[:3, :3]) < 0 else F; parts.append((V, F, C, acc(at["TEXCOORD_0"]) if img is not None and "TEXCOORD_0" in at else None, None, img if "TEXCOORD_0" in at else None, base))
             if depth < 60:
                 for k in n.get("children", []): walk(k, M, depth + 1)
         sc = g.get("scenes") or [{}]; roots = sc[g.get("scene", 0)].get("nodes")
@@ -881,9 +886,50 @@ class RoomReader:
         else: raise RoomError("There are no surfaces in this file.")
         return P, K, "y"
 
-def room_build(P, C, up, count=20000):
+def room_mesh(parts, M, limit=100000):
+    """Dezelfde zaal als driehoeken, met plaatjes. M = hoe room_build de zaal heeft rechtgezet."""
+    parts = [p for p in parts if len(p[1])]; tot = sum(len(p[1]) for p in parts)
+    if not tot: return None
+    big = tot > limit; tex, pos, col, uvs, groups, at = [], [], [], [], [], 0
+    A, t = M[:3, :3], M[:3, 3]; flip = np.linalg.det(A) < 0
+    def b64(a): return base64.b64encode(a.tobytes()).decode()
+    def pick(uv, img): uv = np.nan_to_num(uv) % 1.0; h, w = img.shape[:2]; return img[(uv[:, 1] * (h - 1)).astype(int), (uv[:, 0] * (w - 1)).astype(int)].astype(float)
+    if big: ext = np.max([np.ptp(p[0][p[1].ravel()] @ A.T, axis=0).max() for p in parts])
+    grid = 0.03
+    while big:
+        n, todo = 0, []
+        for V, F, C, UV, FT, img, base, cull in parts:
+            W = V @ A.T + t; I = np.round(W / grid).astype(np.int64); I -= I.min(0); D = I.max(0) + 1; u, first, inv = np.unique((I[:, 0] * D[1] + I[:, 1]) * D[2] + I[:, 2], return_index=True, return_inverse=True); G = inv.ravel()[F]
+            k = (G[:, 0] != G[:, 1]) & (G[:, 1] != G[:, 2]) & (G[:, 0] != G[:, 2]); _, one = np.unique(np.sort(G[k], 1), axis=0, return_index=True); k = np.flatnonzero(k)[one]; n += len(k); todo.append((W, G[k], F[k], k, first, inv.ravel(), len(u)))
+        if n <= limit or grid > 1: break
+        grid *= max(1.12, (n / limit) ** 0.5)
+    for i, (V, F, C, UV, FT, img, base, cull) in enumerate(parts):
+        T = -1; uv = UV[F if FT is None else FT] if img is not None and UV is not None else None
+        if big:
+            W, G, Fo, k, first, inv, m = todo[i]; cnt = np.maximum(1, np.bincount(inv, minlength=m)); mean = np.stack([np.bincount(inv, W[:, a], m) / cnt for a in range(3)], 1); P = mean[G].reshape(-1, 3)
+            K = pick(uv[k].reshape(-1, 2), img) if uv is not None else C[Fo].reshape(-1, 3) if C is not None else None; uv = None
+        else:
+            P = V[F].reshape(-1, 3) @ A.T + t; K = C[F].reshape(-1, 3) if C is not None else None
+            if uv is not None:
+                uv = np.nan_to_num(uv.reshape(-1, 2))
+                if len(tex) < 24:
+                    im = Image.fromarray(img); s = [2 ** int(np.clip(np.round(np.log2(x)), 3, 10)) for x in im.size]; im = im.resize(s); o = io.BytesIO(); im.save(o, "JPEG", quality=84); T = len(tex); tex.append("data:image/jpeg;base64," + base64.b64encode(o.getvalue()).decode()); K = np.full((len(P), 3), 255.0)
+                else: K = pick(uv, img); uv = None
+        if K is None: K = np.tile(np.array(base[:3], float), (len(P), 1))
+        ok = np.isfinite(P).all(1).reshape(-1, 3).all(1).repeat(3); P, K = P[ok], K[ok]; uv = uv[ok] if uv is not None else np.zeros((len(P), 2))
+        if flip: j = np.arange(len(P)).reshape(-1, 3)[:, [0, 2, 1]].ravel(); P, K, uv = P[j], K[j], uv[j]
+        if not len(P): continue
+        pos.append(P); col.append(K); uvs.append(uv); groups.append({"s": at, "n": len(P), "t": T, "k": int(cull)}); at += len(P)
+    if not at: return None
+    P = np.concatenate(pos); q = float(min(500.0, 32000.0 / max(1.0, np.abs(P).max())))
+    d = {"n": at // 3, "q": q, "p": b64(np.round(P * q).astype("<i2")), "c": b64(np.concatenate(col).clip(0, 255).round().astype(np.uint8)), "g": groups, "x": tex}
+    if tex: d["u"] = b64(np.concatenate(uvs).astype("<f4"))
+    return d
+
+def room_build(P, C, up, count=20000, parts=None):
     """Zet de zaal recht: vloer op 0, muren langs de assen, in meters. Houdt ongeveer 'count' punten over."""
     ok = np.isfinite(P).all(1); P = P[ok]; C = C[ok] if C is not None else None
+    Q = np.concatenate([np.zeros((1, 3)), np.eye(3)]); mv = lambda f: (f(P), f(Q))
     if len(P) < 50: raise RoomError("There are no points in this file.")
     if len(P) > 1500000: k = np.random.RandomState(2).choice(len(P), 1500000, False); P = P[k]; C = C[k] if C is not None else None
     lo, hi = np.percentile(P, [0.3, 99.7], axis=0); m = (hi - lo) * 0.04 + 1e-9; k = ((P >= lo - m) & (P <= hi + m)).all(1); P = P[k]; C = C[k] if C is not None else None
@@ -892,18 +938,18 @@ def room_build(P, C, up, count=20000):
     # omhoog = de as waarlangs veel punten in een paar platte lagen zitten, en waar de zaal het laagst is
     def flat(a): h = np.histogram(P[:, a], 80)[0]; return np.sort(h)[-4:].sum() / len(P)
     s = [flat(a) * (ext.max() / max(ext[a], 1e-9)) ** 0.5 for a in range(3)]; s[{"y": 1, "z": 2}[up]] *= 1.6; a = int(np.argmax([s[0] * 0.6, s[1], s[2]]))
-    P = {0: lambda q: np.stack([-q[:, 1], q[:, 0], q[:, 2]], 1), 1: lambda q: q, 2: lambda q: np.stack([q[:, 0], q[:, 2], -q[:, 1]], 1)}[a](P); P = P - P.min(0)
-    L = max(np.ptp(P[:, 0]), np.ptp(P[:, 2])); P = P * (0.001 if L > 1500 else 0.01 if L > 150 else 1.0)
+    ax = {0: lambda q: np.stack([-q[:, 1], q[:, 0], q[:, 2]], 1), 1: lambda q: q, 2: lambda q: np.stack([q[:, 0], q[:, 2], -q[:, 1]], 1)}[a]; P, Q = mv(ax); m0 = P.min(0); P, Q = mv(lambda q: q - m0)
+    L = max(np.ptp(P[:, 0]), np.ptp(P[:, 2])); sc = 0.001 if L > 1500 else 0.01 if L > 150 else 1.0; P, Q = mv(lambda q: q * sc)
     # vloer: de drukste laag onderin
-    y = P[:, 1]; H = np.ptp(y); h, e = np.histogram(y, max(20, min(400, int(H / 0.05) + 1))); low = max(1, int(len(h) * 0.3)); f = int(np.argmax(h[:low])); P[:, 1] -= (e[f] + e[f + 1]) / 2
+    y = P[:, 1]; H = np.ptp(y); h, e = np.histogram(y, max(20, min(400, int(H / 0.05) + 1))); low = max(1, int(len(h) * 0.3)); f = int(np.argmax(h[:low])); lv = np.array([0, (e[f] + e[f + 1]) / 2, 0]); P, Q = mv(lambda q: q - lv)
     k = P[:, 1] > -0.25; P = P[k]; C = C[k] if C is not None else None
     q = P[::max(1, len(P) // 20000)]; best = None
     for g in range(0, 90):
         c, s_ = np.cos(np.radians(g)), np.sin(np.radians(g)); x, z = q[:, 0] * c + q[:, 2] * s_, -q[:, 0] * s_ + q[:, 2] * c; w = np.ptp(np.percentile(x, [1, 99])) * np.ptp(np.percentile(z, [1, 99]))
         if best is None or w < best[0] * 0.995: best = (w, c, s_)
-    _, c, s_ = best; P = np.stack([P[:, 0] * c + P[:, 2] * s_, P[:, 1], -P[:, 0] * s_ + P[:, 2] * c], 1)
-    if np.ptp(P[:, 0]) < np.ptp(P[:, 2]) * 0.999: P = np.stack([P[:, 2], P[:, 1], -P[:, 0]], 1)
-    lo, hi = np.percentile(P, 0.5, axis=0), np.percentile(P, 99.5, axis=0); P[:, 0] -= (lo[0] + hi[0]) / 2; P[:, 2] -= (lo[2] + hi[2]) / 2
+    _, c, s_ = best; P, Q = mv(lambda q: np.stack([q[:, 0] * c + q[:, 2] * s_, q[:, 1], -q[:, 0] * s_ + q[:, 2] * c], 1))
+    if np.ptp(P[:, 0]) < np.ptp(P[:, 2]) * 0.999: P, Q = mv(lambda q: np.stack([q[:, 2], q[:, 1], -q[:, 0]], 1))
+    lo, hi = np.percentile(P, 0.5, axis=0), np.percentile(P, 99.5, axis=0); cc = np.array([(lo[0] + hi[0]) / 2, 0, (lo[2] + hi[2]) / 2]); P, Q = mv(lambda q: q - cc)
     if C is None: C = np.full((len(P), 3), 170.0)
     C = C.clip(0, 255)
     # gelijkmatig uitdunnen met blokjes
@@ -915,7 +961,12 @@ def room_build(P, C, up, count=20000):
         if best and best[1] > count * 0.85: break
     inv, n, v = best; w = np.bincount(inv, minlength=n); avg = lambda A: np.stack([np.bincount(inv, A[:, i], n) / w for i in range(3)], 1); P, C = avg(P), avg(C)
     size = [float(hi[0] - lo[0]), float(np.percentile(P[:, 1], 99.5)), float(hi[2] - lo[2])]
-    return {"n": int(n), "v": round(float(v), 3), "w": round(size[0], 2), "h": round(size[1], 2), "d": round(size[2], 2),
+    mesh = None
+    if parts:
+        M = np.eye(4); M[:3, 3] = Q[0]; M[:3, :3] = (Q[1:] - Q[0]).T
+        try: mesh = room_mesh(parts, M)
+        except Exception as e: log(f"Room surfaces: {type(e).__name__}: {e}")
+    return {"m": mesh, "n": int(n), "v": round(float(v), 3), "w": round(size[0], 2), "h": round(size[1], 2), "d": round(size[2], 2),
             "p": base64.b64encode(np.round(P * 200).clip(-32000, 32000).astype("<i2").tobytes()).decode(), "c": base64.b64encode(np.round(C).astype(np.uint8).tobytes()).decode()}
 
 # ===== IPAD: kleine server op je eigen wifi, alleen aan als je hem zelf aanzet, met pincode =====
@@ -2616,7 +2667,7 @@ class Api:
             if not HAS_AUDIO: raise RoomError("This needs the full VibeDMX.exe.")
             path = file_dialog(False, "room")
             if not path: return {"ok": False, "cancel": True}
-            d = room_build(*RoomReader.read(path)); d["name"] = os.path.splitext(os.path.basename(path))[0][:40]
+            d = room_build(*RoomReader.read(path), parts=RoomReader.mesh); d["turn"] = RoomReader.turn; RoomReader.mesh = []; d["name"] = os.path.splitext(os.path.basename(path))[0][:40]
             log(f"Room: {d['n']} points, {d['w']} x {d['d']} x {d['h']} m"); self.room_keep(d)
             return {"ok": True, "room": d}
         except RoomError as e: return {"ok": False, "error": str(e)}
