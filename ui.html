@@ -127,6 +127,7 @@ input.clr{padding:0;width:44px;height:32px;border:none;background:none;cursor:po
 <div class="set-r"><span>Open with tab</span><select data-cfg="tab"><option value="stage">Stage Plan (3D)</option><option value="easy">Control</option><option value="groups">Groups</option><option value="fx">Live FX</option><option value="touch">Touch FX</option><option value="presets">Presets</option><option value="play">Playbacks</option><option value="scenes">Scenes</option><option value="gobos">Gobos</option><option value="lasers">Lasers</option><option value="desk">32 Faders</option></select></div>
 <div class="set-r"><span>Business mode<small>Suggestions from your budget and price list, button in the top corner</small></span><input type="checkbox" data-cfg="biz"></div>
 <div class="set-r"><span>Startup animation</span><span><button type="button" onclick="openSettings(false);introPlay()">▶ Play</button> <input type="checkbox" data-cfg="intro" style="vertical-align:middle;margin-left:8px"></span></div>
+<div class="set-r"><span>Startup sound</span><span><input type="checkbox" data-cfg="introSnd" style="vertical-align:middle"></span></div>
 <div class="set-r"><span>Detailed 3D lights in the Stage Plan<small>Turn off if the 3D view is slow</small></span><input type="checkbox" data-cfg="detail"></div>
 <div class="set-h">USB driver</div>
 <div class="set-r"><span>USB system<small id="drvInfo"></small></span><span><select id="drvSel" style="max-width:260px" onchange="drvShow()"></select> <button type="button" onclick="drvLoad()" title="Look again">↻</button></span></div>
@@ -984,7 +985,7 @@ if(document.getElementById("patch").className.indexOf("active")>=0)over(TF.ov,li
 var LTH=[],LTN=0;function liveThumbs(){if(++LTN%3)return;var lib=getLib();for(var i=0;i<LTH.length;i++){var q=LTH[i],f=data.fixtures[q.i];if(!f)continue;var lt=fixLight(f,lib),e=fixKind(f),ps=pose(f,lt),sg=[e.k,lt.lv.toFixed(2),segCols(f,lt).join("/"),ps.up].join("|");if(sg===q.sg)continue;q.sg=sg;var fl=onFloor(e);modelPic(q.cv,e,{lv:lt.lv,cols:segCols(f,lt),a:0,t:fl?0:62});}}
 function modelNote(e){var n="";for(var i=0;i<MK.length;i++)if(MK[i][0]===e.k)n=MK[i][1];return n+(e.d?", "+e.d.map(function(v){return Math.round(v/10);}).join(" x ")+" cm (W x H x D)":"")+". General model of this type of light, not an exact copy. Drag to turn.";}
 /* ===== INSTELLINGEN EN UPDATES ===== */
-var SETDEF={intro:true,upd:"ask",remember:true,beatConnect:true,biz:false,tab:"stage",burst:3,keys:true,detail:true,haze:55,musStyle:"auto",musEvery:"16",musWho:"all",musMove:true},UPD={info:null,cd:null,poll:null};
+var SETDEF={intro:true,introSnd:true,upd:"ask",remember:true,beatConnect:true,biz:false,tab:"stage",burst:3,keys:true,detail:true,haze:55,musStyle:"auto",musEvery:"16",musWho:"all",musMove:true},UPD={info:null,cd:null,poll:null};
 function cfg(k){var s=data.settings;return s&&s[k]!==undefined&&s[k]!==null?s[k]:SETDEF[k];}
 function setCfg(k,v){if(!data.settings)data.settings={};data.settings[k]=v;save();applyCfg();}
 function applyCfg(){bzBtn();S3.dirty=true;S3.low=false;S3.mid=false;S3.ms=0;document.getElementById("smokeBurst").textContent="\uD83D\uDCA8 Smoke "+cfg("burst")+"s Burst";}
@@ -1515,12 +1516,14 @@ c.globalAlpha=1;
 /* een enkele flits, die snel weg is */
 c.setTransform(1,0,0,1,0,0);if(z>0.01){c.fillStyle="rgba(226,240,255,"+(0.92*z).toFixed(3)+")";c.fillRect(0,0,W,H);}}
 c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.globalCompositeOperation="source-over";}
-function introEnd(){if(!IN.on)return;IN.on=false;var e=document.getElementById("intro");e.style.display="none";IN.sp={};IN.txt=null;if(IN.cv){IN.cv.width=IN.cv.height=1;}window.removeEventListener("keydown",introKey,true);}
+/* het geluid komt uit Python: een webvenster mag niet uit zichzelf geluid maken. Is de app nog aan het laden, dan valt het later op de goede plek in */
+function introSnd(k){if(!IN.on||!cfg("introSnd"))return;if(has("intro_sound")){IN.snd=true;api().intro_sound((Date.now()-IN.t0)/1000);}else if(k<30)setTimeout(function(){introSnd(k+1);},100);}
+function introEnd(){if(!IN.on)return;IN.on=false;if(IN.snd&&(Date.now()-IN.t0)/1000<IN.END-0.1&&has("intro_sound_stop"))api().intro_sound_stop();IN.snd=false;var e=document.getElementById("intro");e.style.display="none";IN.sp={};IN.txt=null;if(IN.cv){IN.cv.width=IN.cv.height=1;}window.removeEventListener("keydown",introKey,true);}
 function introKey(e){e.preventDefault();e.stopPropagation();introEnd();}
 function introPlay(){var e=document.getElementById("intro"),cv=document.getElementById("introCv"),c=cv.getContext("2d"),k=1;if(!e||IN.on)return;IN.on=true;IN.cv=cv;IN.slow=0;e.style.display="block";e.style.background="none";
-function size(){var w=window.innerWidth||1180,h=window.innerHeight||740,s=Math.min(1,1280/w)*k;cv.width=Math.max(320,Math.round(w*s));cv.height=Math.max(200,Math.round(h*s));}size();IN.t0=Date.now();var last=IN.t0;window.addEventListener("keydown",introKey,true);
+function size(){var w=window.innerWidth||1180,h=window.innerHeight||740,s=Math.min(1,1280/w)*k;cv.width=Math.max(320,Math.round(w*s));cv.height=Math.max(200,Math.round(h*s));}size();IN.t0=Date.now();introSnd(0);var last=IN.t0;window.addEventListener("keydown",introKey,true);
 function tick(){if(!IN.on)return;var n=Date.now(),t=(n-IN.t0)/1000;if(t>=IN.END){introEnd();return;}/* trage pc: minder beeldpunten */IN.slow=IN.slow*0.8+(n-last)*0.2;last=n;if(IN.slow>45&&k>0.5&&t>0.3){k-=0.2;IN.slow=20;size();}try{introDraw(c,cv.width,cv.height,t);}catch(x){introEnd();return;}window.requestAnimationFrame(tick);}
-tick();setTimeout(introEnd,IN.END*1000+400);}
+tick();clearTimeout(IN.tm);IN.tm=setTimeout(introEnd,IN.END*1000+400);}
 /* zodra de instellingen bekend zijn (of na 1,5 s) */
 function introStart(){if(IN.did)return;IN.did=true;var rm=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;if(window.NOINTRO||rm||!cfg("intro"))document.getElementById("intro").style.display="none";else introPlay();}
 document.getElementById("intro").onclick=introEnd;setTimeout(introStart,1500);

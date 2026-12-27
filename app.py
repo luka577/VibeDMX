@@ -1,5 +1,5 @@
-APP_VERSION = "v4.31.0"
-import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
+APP_VERSION = "v4.32.0"
+import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -2040,6 +2040,82 @@ class Midi:
         with self.lock:
             for n in list(self.dev): self._close(n)
 
+# ===== STARTGELUID: zelf berekend, loopt gelijk met de startanimatie (tel 0,46 s, klap op 2,76 s, einde 5,4 s) =====
+def intro_pcm(sr=44100):
+    import numpy as n
+    B, HIT, END = 0.46, 2.76, 5.6
+    N = int(sr * END); t = n.arange(N) / float(sr); L = n.zeros(N); R = n.zeros(N); rnd = n.random.RandomState(7)
+    def put(at, s, g=1.0, pan=0.0):
+        i = int(at * sr); k = min(len(s), N - i)
+        if k > 0: L[i:i + k] += s[:k] * g * (1 - max(0, pan)); R[i:i + k] += s[:k] * g * (1 + min(0, pan))
+    def tt(d): return n.arange(int(sr * d)) / float(sr)
+    def smooth(x, k):
+        c = n.cumsum(n.concatenate([n.zeros(k), x])); return (c[k:] - c[:-k]) / k
+    def kick(d=0.42, lo=46.0):
+        x = tt(d); return n.sin(2 * n.pi * (lo * x + 6.5 * (1 - n.exp(-x * 26)))) * n.exp(-x * 7.5) * n.minimum(1, x * 900) + rnd.randn(len(x)) * n.exp(-x * 380) * 0.18
+    def saw(f, x, det):
+        s = n.zeros(len(x))
+        for h in range(1, 15):
+            if f * h < 9000: s += n.sin(2 * n.pi * f * det * h * x + h * f) / h * n.exp(-h * 0.09)
+        return s
+    # opbouw: elke tel gaan er twee lampen aan, met een tik en een steeds hogere toon
+    for k in range(4):
+        put(k * B, kick(), 0.55 + 0.07 * k)
+        x = tt(0.9); f = (174.61, 207.65, 261.63, 349.23)[k]
+        note = (n.sin(2 * n.pi * f * 2 * x + 1.6 * n.sin(2 * n.pi * f * 4 * x) * n.exp(-x * 9)) + 0.5 * n.sin(2 * n.pi * f * x)) * n.exp(-x * 4.5) * n.minimum(1, x * 500)
+        put(k * B, note, 0.2, -0.5 if k % 2 else 0.5); put(k * B + 0.23, note, 0.07, 0.6 if k % 2 else -0.6)
+        x = tt(0.05); put(k * B, n.diff(rnd.randn(len(x) + 1)) * n.exp(-x * 110), 0.13)
+    # aanzuigen: ruis en toon omhoog, snellere tikken, en dan heel even stil
+    a, z = 3 * B, HIT - 0.17; x = tt(z - a); q = x / x[-1]; ns = rnd.randn(len(x)); bright = ns - smooth(ns, 9); air = smooth(ns, 14) * 2.2
+    put(a, (bright * q + air * (1 - q)) * q ** 2.2, 0.2)
+    ph = 2 * n.pi * n.cumsum(87.3 * 2 ** (3 * q ** 1.5)) / sr
+    for d, p in ((0.994, -0.7), (1.006, 0.7)): put(a, (n.sin(ph * d) + 0.4 * n.sin(ph * 2 * d) + 0.25 * n.sin(ph * 3 * d)) * q ** 1.7, 0.15, p)
+    s, st = 4 * B, B / 2
+    while s < z - 0.02:
+        x = tt(0.06); put(s, rnd.randn(len(x)) * n.exp(-x * 60) + n.sin(2 * n.pi * 210 * x) * n.exp(-x * 45), 0.1 + 0.16 * (s - 4 * B) / (z - 4 * B)); s += st; st = max(0.045, st * 0.82)
+    # de klap
+    x = tt(1.6); put(HIT, n.sin(2 * n.pi * (33 * x + 9 * (1 - n.exp(-x * 9)))) * n.exp(-x * 2.3) * n.minimum(1, x * 600), 0.75)
+    for p in (-0.8, 0.8):
+        x = tt(2.4); w = rnd.randn(len(x)); put(HIT, (w - smooth(w, 6)) * n.exp(-x * 2.6), 0.16, p)
+    x = tt(0.35); put(HIT, n.sign(n.sin(2 * n.pi * (1500 * n.exp(-x * 11) + 120) * x)) * n.exp(-x * 13), 0.09)
+    # akkoord dat meepompt op de tel
+    x = tt(END - HIT); pump = 1 - 0.62 * n.exp(-((x % B) / 0.13) ** 1.5); pump[:int(0.05 * sr)] = 1; env = n.exp(-x * 0.62) * n.minimum(1, x * 300)
+    for f, g in ((87.31, 0.9), (174.61, 0.8), (261.63, 0.7), (349.23, 0.7), (415.30, 0.6), (523.25, 0.5), (698.46, 0.35)):
+        for d, p in ((0.9945, -0.75), (1.0, 0.0), (1.0058, 0.75)): put(HIT, saw(f, x, d) * env * pump, 0.052 * g, p)
+    for k in range(1, 5): put(HIT + k * B, kick(), 0.5 * (1 - 0.13 * k))
+    for k, f in enumerate((1396.9, 1046.5, 1661.2, 1396.9, 2093.0, 1661.2, 1046.5, 1396.9)):
+        x = tt(0.5); put(HIT + B / 2 * (k + 1), n.sin(2 * n.pi * f * x) * n.exp(-x * 9), 0.05, 0.7 if k % 2 else -0.7)
+    # ruimte: een paar echo's, links en rechts anders
+    dl, dr = L.copy(), R.copy()
+    for d, g in ((0.029, 0.2), (0.047, 0.17), (0.071, 0.14), (0.113, 0.12), (0.173, 0.09), (0.257, 0.07), (0.345, 0.06)):
+        i, j = int(d * sr), int(d * 1.13 * sr); L[i:] += dr[:-i] * g; R[j:] += dl[:-j] * g
+    gap = n.clip(n.minimum(1, n.maximum((z + 0.03 - t) / 0.03, (t - HIT) * 4000)), 0.0, 1); out = n.clip((END - 0.05 - t) / 0.9, 0, 1)
+    m = n.stack([L * gap * out, R * gap * out], 1); m = n.tanh(m * 1.15); m *= 0.6 / max(1e-6, float(abs(m).max()))
+    return (m * 32767).astype("<i2")
+class IntroSound:
+    def __init__(self): self.pcm = self.buf = None; self.done = threading.Event(); self.want = 0
+    def make(self):
+        try: self.pcm = intro_pcm()
+        except Exception as e: log("Startup sound not available: %r" % (e,))
+        self.done.set()
+    def play(self, at):
+        t0 = time.time(); self.want += 1; me = self.want
+        def go():
+            if not self.done.wait(4) or self.pcm is None or me != self.want: return
+            p = self.pcm[int(44100 * max(0.0, at + time.time() - t0)):]
+            if len(p) < 4000: return
+            d = p.tobytes(); h = b"RIFF" + struct.pack("<I", 36 + len(d)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16) + b"data" + struct.pack("<I", len(d))
+            try: self.stop(False); self.buf = ctypes.create_string_buffer(h + d, len(h) + len(d)); self._ps(self.buf, 0x0004 | 0x0001 | 0x0002)
+            except Exception as e: log("Startup sound: %r" % (e,))
+        threading.Thread(target=go, daemon=True).start()
+    def _ps(self, b, f):
+        w = ctypes.WinDLL("winmm").PlaySoundW; w.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]; return w(ctypes.cast(b, ctypes.c_void_p) if b is not None else None, None, f)
+    def stop(self, cancel=True):
+        if cancel: self.want += 1
+        if self.buf is not None: self._ps(None, 0)
+INTRO = IntroSound()
+
+
 class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
@@ -2716,6 +2792,11 @@ class Api:
         if self.out_type != "none" and self._sent_at and time.time() - self._sent_at > 2: return "uDMX not responding, retrying..." if self.out_type == "udmx" else "No DMX output! Check the USB cable"
         return self.usb_status
 
+    def intro_sound(self, at=0):
+        INTRO.play(min(6.0, max(0.0, float(at or 0)))); return True
+    def intro_sound_stop(self):
+        INTRO.stop(); return True
+
     def app_info(self):
         """Versie en of er net een update is geinstalleerd."""
         t = self._upd_try()
@@ -2982,6 +3063,7 @@ if __name__ == "__main__":
         sys.exit(driver_main(sys.argv[2:]))
     b=getattr(sys,"_MEIPASS",os.path.dirname(os.path.abspath(__file__)))
     A=Api()
+    threading.Thread(target=INTRO.make, daemon=True).start()
     webview.create_window("VibeDMX Studio",os.path.join(b,"ui.html"),js_api=A,width=1180,height=740,background_color="#0f1117")
     webview.start()
     A._midi.close()
