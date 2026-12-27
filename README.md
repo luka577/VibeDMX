@@ -12,7 +12,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Walk through your show:** move through the 3D view with W A S D, like in a game. Walls, the bar and the stage have hitboxes.
 - **Dance floor limit:** lines from every moving head find the walls. Live effects and music sync cover the whole dance floor and never leave it. Change the area by dragging, seen from the DJ side or from the light itself.
 - **Truss weight:** knows the real weight of 1,777 lights and works out the truss from its size. It adds up what hangs on a truss and shows it per hang point, next to the load your venue or manual allows.
-- **Business mode:** fill in a budget and your own price list (Excel or CSV) and get suggestions that fit the size of the dance floor.
+- **Business mode:** fill in a budget and your own price list (Excel or CSV) and get suggestions that fit the size of the dance floor. One click places the truss, lights, speakers and DJ around your dance floor in 3D. It looks for the best DJ spot: on a stage, a wall behind, close to the dance floor and with a clear view of it.
 - **Stage files:** save your stage as a `.vibestage` file and open it on another PC.
 - **Show builder:** put looks, a color per light, positions, effects and smoke on a timeline, accurate to 0.1 second. Several things can run at the same time.
 - **Aim points:** pick a spot on stage and let your moving heads shine on it.
@@ -28,6 +28,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Your own room in 3D:** open a LiDAR scan or 3D file (GLB, OBJ, PLY, STL, LAS, XYZ), or type the size. You see the real surfaces and textures, and your lights shine on them.
 - **Gobos:** every gobo of your light as a button with its picture, plus shake, rotation and prism, for almost 450 lights. The pattern shows up in the 3D view.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
+- **MIDI controllers:** real buttons and faders for your presets, effects, playbacks and master. Ready to use with the Akai APC mini (old and mk2), APC40 mkII and MIDImix, Novation Launchpad and Launch Control XL, Korg nanoKONTROL2 and Behringer X-Touch Mini and Compact. The lights on the pads follow your presets on most of them. For any other controller, press a button and choose what it does.
 - **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list. The command guide is under **⚙️ Settings** too.
 
 ![Show builder with timeline](docs/show-builder.png)

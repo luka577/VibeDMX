@@ -1,4 +1,4 @@
-APP_VERSION = "v4.25.0"
+APP_VERSION = "v4.28.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -1882,6 +1882,164 @@ def zone_keep(z, new, old):
     f = lambda q, lo, hi: (max(lo, min(hi, q)) - (lo + hi) / 2) / max(1e-6, (hi - lo) / 2)
     return zone_aim(z, f(u, u0, u1), f(v, v0, v1), new) or old, False
 
+class _MidiInCaps(ctypes.Structure):
+    _fields_ = [("mid", ctypes.c_ushort), ("pid", ctypes.c_ushort), ("ver", ctypes.c_uint), ("name", ctypes.c_wchar * 32), ("sup", ctypes.c_uint)]
+
+class _MidiOutCaps(ctypes.Structure):
+    _fields_ = [("mid", ctypes.c_ushort), ("pid", ctypes.c_ushort), ("ver", ctypes.c_uint), ("name", ctypes.c_wchar * 32), ("tech", ctypes.c_ushort), ("voices", ctypes.c_ushort), ("notes", ctypes.c_ushort), ("chans", ctypes.c_ushort), ("sup", ctypes.c_uint)]
+
+class _MidiHdr(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("data", ctypes.c_void_p), ("size", ctypes.c_uint), ("rec", ctypes.c_uint), ("user", ctypes.c_size_t), ("flags", ctypes.c_uint), ("next", ctypes.c_void_p), ("res", ctypes.c_size_t), ("off", ctypes.c_uint), ("res2", ctypes.c_size_t * 8)]
+
+class WinMidi:
+    """MIDI via winmm, dat in elke Windows zit. Geen extra module nodig."""
+    def __init__(self):
+        m, V, U, S = ctypes.WinDLL("winmm"), ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t
+        self.CB = ctypes.WINFUNCTYPE(None, V, U, S, S, S)
+        for n, a in (("midiInGetNumDevs", []), ("midiOutGetNumDevs", []), ("midiInGetDevCapsW", [S, V, U]), ("midiOutGetDevCapsW", [S, V, U]),
+                     ("midiInOpen", [V, U, self.CB, S, U]), ("midiInStart", [V]), ("midiInReset", [V]), ("midiInClose", [V]),
+                     ("midiOutOpen", [V, U, S, S, U]), ("midiOutShortMsg", [V, U]), ("midiOutReset", [V]), ("midiOutClose", [V]),
+                     ("midiOutPrepareHeader", [V, V, U]), ("midiOutLongMsg", [V, V, U]), ("midiOutUnprepareHeader", [V, V, U])):
+            f = getattr(m, n); f.argtypes, f.restype = a, U
+        self.m = m
+
+    def _names(self, kind):
+        num, caps, C = getattr(self.m, f"midi{kind}GetNumDevs"), getattr(self.m, f"midi{kind}GetDevCapsW"), _MidiInCaps if kind == "In" else _MidiOutCaps
+        out = []
+        for i in range(num()):
+            c = C()
+            out.append("" if caps(i, ctypes.byref(c), ctypes.sizeof(c)) else c.name.strip())
+        return out
+
+    def ins(self): return self._names("In")
+    def outs(self): return self._names("Out")
+
+    def open_in(self, i, fn):
+        def cb(h, msg, inst, p1, p2):
+            if msg == 0x3C3: fn(p1 & 255, (p1 >> 8) & 127, (p1 >> 16) & 127)
+        h, keep = ctypes.c_void_p(), self.CB(cb)
+        r = self.m.midiInOpen(ctypes.byref(h), i, keep, 0, 0x30000)
+        if r: raise OSError(r)
+        self.m.midiInStart(h)
+        return h, keep
+
+    def close_in(self, d): self.m.midiInReset(d[0]); self.m.midiInClose(d[0])
+
+    def open_out(self, i):
+        h = ctypes.c_void_p()
+        r = self.m.midiOutOpen(ctypes.byref(h), i, 0, 0, 0)
+        if r: raise OSError(r)
+        return h
+
+    def close_out(self, h): self.m.midiOutReset(h); self.m.midiOutClose(h)
+
+    def send(self, h, b):
+        if b[0] != 0xF0:
+            return self.m.midiOutShortMsg(h, b[0] | (b[1] if len(b) > 1 else 0) << 8 | (b[2] if len(b) > 2 else 0) << 16)
+        buf = (ctypes.c_ubyte * len(b))(*b)
+        q, n = _MidiHdr(ctypes.addressof(buf), len(b), len(b)), ctypes.sizeof(_MidiHdr)
+        if self.m.midiOutPrepareHeader(h, ctypes.byref(q), n): return 1
+        bad = self.m.midiOutLongMsg(h, ctypes.byref(q), n)
+        for _ in range(250):
+            if self.m.midiOutUnprepareHeader(h, ctypes.byref(q), n) != 65: return bad
+            time.sleep(0.002)
+        self._late = getattr(self, "_late", []) + [(q, buf)]
+        return bad
+
+class Midi:
+    """MIDI-controllers: alleen open wat de gebruiker zelf aanzet, en vanzelf opnieuw verbinden."""
+    def __init__(self, drv=None):
+        self.drv, self.lock, self.use = drv, threading.RLock(), threading.Event()
+        self.ql = threading.Lock()
+        self.q, self.wake, self.want, self.dev, self.bad, self.ver, self.names, self.end = [], threading.Event(), set(), {}, {}, 1, [], False
+        if drv is None:
+            try: self.drv = WinMidi()
+            except Exception as e: self.drv = None; log(f"MIDI not available: {type(e).__name__} {e}")
+
+    @staticmethod
+    def _number(names):
+        seen, out = {}, []
+        for n in names:
+            seen[n] = seen.get(n, 0) + 1
+            out.append(n if seen[n] == 1 else f"{n} #{seen[n]}")
+        return out
+
+    def scan(self):
+        if not self.drv or self.end: return
+        with self.lock:
+            ins, outs, old = self._number(self.drv.ins()), self._number(self.drv.outs()), (list(self.names), sorted(self.dev), dict(self.bad))
+            for n in list(self.dev):
+                if n not in ins or n not in self.want: self._close(n)
+            for i, n in enumerate(ins):
+                if not n or n not in self.want or n in self.dev: continue
+                try: d = self.drv.open_in(i, lambda a, b, c, n=n: self._got(n, a, b, c))
+                except Exception as e:
+                    self.bad[n] = "busy"
+                    log(f"MIDI {n}: {type(e).__name__} {e}")
+                    continue
+                self.bad.pop(n, None)
+                o, on = None, n.replace("MIDIIN", "MIDIOUT")
+                for k in (on, n, re.sub(r"\bIn\b", "Out", n)):
+                    if k in outs:
+                        try: o = self.drv.open_out(outs.index(k))
+                        except Exception as e: log(f"MIDI out {n}: {type(e).__name__} {e}")
+                        break
+                self.dev[n] = [d, o]
+                log(f"MIDI connected: {n}")
+            for n in list(self.bad):
+                if n not in ins or n not in self.want: self.bad.pop(n)
+            self.names = [n for n in ins if n]
+            if old != (self.names, sorted(self.dev), self.bad): self.ver += 1; self.wake.set()
+
+    def _close(self, n):
+        d, o = self.dev.pop(n)
+        for f, x in ((self.drv.close_out, o), (self.drv.close_in, d)):
+            try:
+                if x is not None: f(x)
+            except Exception: pass
+
+    def _got(self, n, a, b, c):
+        if a >= 0xF0: return
+        with self.ql:
+            q = self.q
+            # Een fader stuurt heel veel standen: alleen de nieuwste telt
+            if a & 0xF0 in (0xB0, 0xE0) and q and q[-1][0] == n and q[-1][1] == a and (a & 0xF0 == 0xE0 or q[-1][2] == b) and 0 < c < 127 and 0 < q[-1][3] < 127: q[-1] = (n, a, b, c)
+            elif len(q) < 2000: q.append((n, a, b, c))
+        self.wake.set()
+
+    def loop(self):
+        while not self.end:
+            try: self.scan()
+            except Exception as e: log(f"MIDI: {type(e).__name__} {e}")
+            self.use.wait(2); self.use.clear()
+
+    def set_use(self, names): self.want = {str(n) for n in names}; self.use.set()
+
+    def wait(self, ver, sec):
+        if self.ver == ver and not self.q: self.wake.wait(sec)
+        self.wake.clear()
+        with self.ql: ev, self.q = self.q, []
+        now = self.ver
+        return {"ev": ev, "ver": now, "list": None if now == ver else [{"n": n, "on": n in self.dev, "err": self.bad.get(n, "")} for n in list(self.names)]}
+
+    def send(self, n, msgs):
+        with self.lock:
+            d = self.dev.get(n)
+            if not d or d[1] is None: return False
+            for m in msgs:
+                b = [int(x) & 255 for x in m]
+                # 65 en 67 = nog bezig; elke andere fout: kabel los, dan opnieuw verbinden
+                if b and b[0] >= 0x80 and self.drv.send(d[1], b) not in (None, 0, 65, 67):
+                    self._close(n); self.ver += 1; self.wake.set(); self.use.set()
+                    return False
+            return True
+
+    def close(self):
+        self.end = True
+        with self.lock:
+            for n in list(self.dev): self._close(n)
+
 class Api:
     def __init__(self):
         self.dmx, self.master, self.bo = list(bytearray(512)), 1.0, False
@@ -1897,6 +2055,7 @@ class Api:
         self.show, self.track, self._music, self._music_at, self._heard, self._mv = MusicShow(), BeatTracker() if HAS_AUDIO else None, {}, 0.0, 0.0, {}
         self._overlay, self._ov_at, self._ov_seq = {}, 0.0, 0
         self._dmx_lock, self._last_seq, self._save_seq = threading.Lock(), 0, 0
+        self._midi, self._midi_sec = Midi(), 1.0
         self.data = self._read_disk_data()
         self.tok = self._read_token()
         self.beat_sync = False
@@ -1917,6 +2076,7 @@ class Api:
         threading.Thread(target=self._spotify_and_media_loop, daemon=True).start()
         threading.Thread(target=self._beat_loop, daemon=True).start()
         threading.Thread(target=self._audio_loop, daemon=True).start()
+        threading.Thread(target=self._midi.loop, daemon=True).start()
 
     def _cfg(self, key, default):
         s = self.data.get("settings")
@@ -1977,6 +2137,12 @@ class Api:
         lib = {k: list(v) for k, v in BASE_LIB.items()}
         lib.update(self.data.get("custom_lib") or {})
         return lib
+
+    def midi_use(self, names): self._midi.set_use(names if isinstance(names, list) else [])
+
+    def midi_wait(self, ver=0): return self._midi.wait(ver, self._midi_sec)
+
+    def midi_out(self, name, msgs): return self._midi.send(name, msgs)
 
     def set_master(self, pct, blackout):
         self.master = max(0.0, min(1.0, float(pct) / 100.0))
@@ -2812,5 +2978,7 @@ if __name__ == "__main__":
         _close_splash()
         sys.exit(driver_main(sys.argv[2:]))
     b=getattr(sys,"_MEIPASS",os.path.dirname(os.path.abspath(__file__)))
-    webview.create_window("VibeDMX Studio",os.path.join(b,"ui.html"),js_api=Api(),width=1180,height=740,background_color="#0f1117")
+    A=Api()
+    webview.create_window("VibeDMX Studio",os.path.join(b,"ui.html"),js_api=A,width=1180,height=740,background_color="#0f1117")
     webview.start()
+    A._midi.close()

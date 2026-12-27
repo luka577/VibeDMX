@@ -1,0 +1,298 @@
+{
+ "kind": "vibedmx-stage",
+ "v": 1,
+ "size": {
+  "w": 8,
+  "d": 21.5
+ },
+ "items": [
+  {
+   "type": "truss",
+   "label": "Dorpshuis truss",
+   "x": 0.5,
+   "y": 0.23023255813953492,
+   "id": 1,
+   "len": 8,
+   "dep": 1,
+   "h": 3.75,
+   "rot": 0,
+   "tilt": 0,
+   "th": 0.29,
+   "shape": "straight",
+   "prof": "box",
+   "legs": false,
+   "sup": "stand",
+   "pts": 2,
+   "wk": 0,
+   "xkg": 0,
+   "bok": 0,
+   "bmat": "wood",
+   "bone": "one",
+   "bw": 10,
+   "bh": 20,
+   "bL": 4
+  }
+ ],
+ "targets": [],
+ "lights": [
+  {
+   "name": "Showtec PAR 1",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 1,
+   "x": 0.11249999999999999,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -159,
+   "aimT": 156,
+   "hang": {
+    "id": 1,
+    "t": 0.11249999999999999
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 2",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 6,
+   "x": 0.15875,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 178,
+   "aimT": 159,
+   "hang": {
+    "id": 1,
+    "t": 0.15875
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 3",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 11,
+   "x": 0.23375,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -115,
+   "aimT": 144,
+   "hang": {
+    "id": 1,
+    "t": 0.23375
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 4",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 16,
+   "x": 0.29375,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -109,
+   "aimT": 66,
+   "hang": {
+    "id": 1,
+    "t": 0.29375
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 5",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 21,
+   "x": 0.37,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 180,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.37
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 6",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 26,
+   "x": 0.41125,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 180,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.41125
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 7",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 31,
+   "x": 0.45125,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 180,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.45125
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 8",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 36,
+   "x": 0.5575,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 180,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.5575
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 9",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 41,
+   "x": 0.5975,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 180,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.5975
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 10",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 46,
+   "x": 0.64125,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": 21,
+   "aimT": 125,
+   "hang": {
+    "id": 1,
+    "t": 0.64125
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 11",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 51,
+   "x": 0.69,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -177,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.69
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 12",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 56,
+   "x": 0.7424999999999999,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -170,
+   "aimT": 59,
+   "hang": {
+    "id": 1,
+    "t": 0.7424999999999999
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 13",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 61,
+   "x": 0.84625,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -153,
+   "aimT": 62,
+   "hang": {
+    "id": 1,
+    "t": 0.84625
+   },
+   "mdl": "par"
+  },
+  {
+   "name": "Showtec PAR 14",
+   "type": "Showtec LED Par 64 Short Q4-18 (5ch)",
+   "start": 66,
+   "x": 0.89375,
+   "y": 0.23023255813953492,
+   "h": 3.2449999999999997,
+   "aimR": -153,
+   "aimT": 61,
+   "hang": {
+    "id": 1,
+    "t": 0.89375
+   },
+   "mdl": "par"
+  }
+ ],
+ "profiles": {
+  "Showtec LED Par 64 Short Q4-18 (5ch)": {
+   "ch": [
+    "Dimmer",
+    "Red",
+    "Green",
+    "Blue",
+    "White"
+   ],
+   "info": null
+  }
+ },
+ "groups": [
+  {
+   "name": "All PARs",
+   "members": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13
+   ]
+  },
+  {
+   "name": "On the stage",
+   "members": [
+    4,
+    5,
+    6,
+    7,
+    8,
+    10,
+    11,
+    12,
+    13
+   ]
+  }
+ ],
+ "scenes": [],
+ "shows": []
+}
