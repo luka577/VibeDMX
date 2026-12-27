@@ -1,4 +1,6 @@
-# ⚡ VibeDMX Studio
+<img src="docs/logo.svg" width="72" align="left" alt="VibeDMX logo">
+
+# VibeDMX Studio
 
 A DMX512 lighting controller for Windows: control your lights in a 3D stage plan, build shows on a timeline, and sync to music.
 
@@ -29,6 +31,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Gobos:** every gobo of your light as a button with its picture, plus shake, rotation and prism, for almost 450 lights. The pattern shows up in the 3D view.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
 - **MIDI controllers:** real buttons and faders for your presets, effects, playbacks and master. Ready to use with the Akai APC mini (old and mk2), APC40 mkII and MIDImix, Novation Launchpad and Launch Control XL, Korg nanoKONTROL2 and Behringer X-Touch Mini and Compact. The lights on the pads follow your presets on most of them. For any other controller, press a button and choose what it does.
+- **Command bar:** type what you want, like `odd red to blue at 80`, `movers aim dj` or `fx rainbow`. Type `help` for all commands.
 - **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list. The command guide is under **⚙️ Settings** too.
 
 ![Show builder with timeline](docs/show-builder.png)

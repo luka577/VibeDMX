@@ -1,4 +1,4 @@
-APP_VERSION = "v4.29.0"
+APP_VERSION = "v4.31.0"
 import array, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -2257,7 +2257,10 @@ class Api:
         for i, c in enumerate(chs):
             if c in m: out.append((i, int(m[c])))
         for i, opts in (wheel or {}).items():
-            best = min([[0, "ffffff"]] + list(opts), key=lambda o: sum((int(o[1][q:q + 2], 16) - v) ** 2 for q, v in zip((0, 2, 4), (r, g, b))))
+            opts = list(opts)
+            if not opts or opts[0][0] != 0: opts = [[0, "ffffff"]] + opts
+            if opts[0][1] == "000000" and not dim and lv < 0.12: out.append((int(i), 0)); continue
+            best = min(opts, key=lambda o: sum((int(o[1][q:q + 2], 16) - v) ** 2 for q, v in zip((0, 2, 4), (r, g, b))))
             out.append((int(i), int(best[0])))
         return out
 
@@ -2641,12 +2644,12 @@ class Api:
         for f, s in self._patched():
             x = info.get(f.get("type"))
             if not x: continue
-            for k, (lo, hi) in (x.get("m") or {}).items():
-                c = s + int(k)
-                if c < 512: out[c] = 0 if out[c] == 0 else int(round(lo + (hi - lo) * out[c] / 255.0))
-            for k, (op, lo, hi) in (x.get("s") or {}).items():
-                c = s + int(k)
-                if c < 512: out[c] = op if src[c] == 0 or self.bo else int(round(lo + (hi - lo) * (src[c] - 1) / 254.0))
+            for k, q in (x.get("m") or {}).items():
+                c, lo, hi = s + int(k), q[0], q[1]
+                if c < 512: out[c] = (q[2] if len(q) > 2 else 0) if out[c] == 0 else int(round(lo + (hi - lo) * out[c] / 255.0))
+            for k, q in (x.get("s") or {}).items():
+                c, op, lo, hi = s + int(k), q[0], q[1], q[2]
+                if c < 512: out[c] = (q[3] if self.bo and len(q) > 3 else op) if src[c] == 0 or self.bo else int(round(lo + (hi - lo) * (src[c] - 1) / 254.0))
         return out
 
     def _send(self, frame):
