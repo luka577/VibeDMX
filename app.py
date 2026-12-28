@@ -1,4 +1,4 @@
-APP_VERSION = "v4.39.0"
+APP_VERSION = "v4.40.0"
 import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -1853,14 +1853,22 @@ def xlsx_text(path):
             if s.count("\n") > best.count("\n") or not best: best = s
         return best
 
+def _roll(v, ar, deg):
+    """Draait een richting om de kijkrichting van de voet (lamp op zijn zij gemonteerd)."""
+    if not deg: return v
+    import math
+    ax, az, c, s = math.sin(math.radians(ar)), math.cos(math.radians(ar)), math.cos(math.radians(deg)), math.sin(math.radians(deg)); d = (ax * v[0] + az * v[2]) * (1 - c)
+    return (v[0] * c - az * v[1] * s + ax * d, v[1] * c + (az * v[0] - ax * v[2]) * s, v[2] * c + ax * v[1] * s + az * d)
+
 def zone_aim(z, x, y, cur):
     """Pan en tilt naar een plek (-1..1) op de vrije dansvloer van deze lamp, zo dicht mogelijk bij de huidige stand."""
     import math
-    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z
+    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z[:18]; ro_l = z[18] if len(z) > 18 else 0
     u = (u0 + u1) / 2 + max(-1.0, min(1.0, x)) * (u1 - u0) / 2; v = (v0 + v1) / 2 + max(-1.0, min(1.0, y)) * (v1 - v0) / 2; a, b = u * hw, v * hd
     dx, dy, dz = cx + a * math.cos(ro) + b * math.sin(ro) - ox, -oy, cz - a * math.sin(ro) + b * math.cos(ro) - oz
     n = math.sqrt(dx * dx + dy * dy + dz * dz)
     if n < 0.05: return None
+    dx, dy, dz = _roll((dx, dy, dz), ar, -ro_l)
     th, ph, best, cost = math.degrees(math.acos(max(-1.0, min(1.0, -dy / n)))), math.degrees(math.atan2(dx, dz)), None, 1e9
     for m in (0, 1):
         for k in range(-2, 3):
@@ -1874,8 +1882,8 @@ def zone_aim(z, x, y, cur):
 def zone_keep(z, new, old):
     """Onderweg nooit naast de vloer: buiten het vak wordt het dichtstbijzijnde punt erin gekozen. Geeft (stand, zit in het vak)."""
     import math
-    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z
-    p, t = math.radians(ar + sp * (new[0] - 128) / 255 * rp), math.radians(at + st * (new[1] - 128) / 255 * rt); d = (math.sin(t) * math.sin(p), -math.cos(t), math.sin(t) * math.cos(p))
+    ox, oy, oz, rp, rt, ar, at, sp, st, cx, cz, hw, hd, ro, u0, u1, v0, v1 = z[:18]; ro_l = z[18] if len(z) > 18 else 0
+    p, t = math.radians(ar + sp * (new[0] - 128) / 255 * rp), math.radians(at + st * (new[1] - 128) / 255 * rt); d = (math.sin(t) * math.sin(p), -math.cos(t), math.sin(t) * math.cos(p)); d = _roll(d, ar, ro_l)
     if d[1] > -0.03: return old, None
     k = oy / -d[1]; a, b = ox + d[0] * k - cx, oz + d[2] * k - cz; u, v = (a * math.cos(ro) - b * math.sin(ro)) / hw, (a * math.sin(ro) + b * math.cos(ro)) / hd
     if u0 - 0.3 / hw <= u <= u1 + 0.3 / hw and v0 - 0.3 / hd <= v <= v1 + 0.3 / hd: return new, True
@@ -2362,7 +2370,7 @@ class Api:
                 home, cur = f.get("home") or {}, self._mv.get(s)
                 want = [min(245, max(10, num(home.get("Pan"), 128) + dx * 42)), min(245, max(10, num(home.get("Tilt"), 128) + dy * 30))]
                 if cur is None: cur = [self.dmx[s + chs.index("Pan")] if s + chs.index("Pan") < 512 else 128, self.dmx[s + chs.index("Tilt")] if s + chs.index("Tilt") < 512 else 128]
-                z = ZL.get(str(s + 1)) if isinstance(ZL, dict) else None; z = z if isinstance(z, list) and len(z) == 18 and all(isinstance(q, (int, float)) for q in z) and z[3] and z[4] and z[11] and z[12] else None; old = list(cur)
+                z = ZL.get(str(s + 1)) if isinstance(ZL, dict) else None; z = z if isinstance(z, list) and len(z) in (18, 19) and all(isinstance(q, (int, float)) for q in z) and z[3] and z[4] and z[11] and z[12] else None; old = list(cur)
                 if z: want = zone_aim(z, dx * 1.3, dy * 1.6, cur) or cur
                 # nooit sneller dan een echte moving head aankan
                 cur = [c + max(-v * dt, min(v * dt, w - c)) for c, w, v in zip(cur, want, (110, 150))]
