@@ -6,7 +6,9 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 
 **[⬇ Download VibeDMX.exe](https://github.com/luka577/VibeDMX/raw/main/VibeDMX.exe)** (Windows 10/11, no installation needed)
 
-![3D stage plan with live light beams](docs/stage-plan.png)
+![VibeDMX startup screen: two spotlights form the V of the logo](docs/startup.jpg)
+
+![3D stage plan with gobos, lasers and live light beams](docs/stage-plan.png)
 
 ## Features
 
@@ -31,17 +33,31 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 - **Gobos:** every gobo of your light as a button with its picture, plus shake, rotation and prism, for almost 450 lights. The pattern shows up in the 3D view.
 - **Live controls:** groups, scenes, flash pads, smoke buttons, master dimmer and blackout.
 - **MIDI controllers:** real buttons and faders for your presets, effects, playbacks and master. Ready to use with the Akai APC mini (old and mk2), APC40 mkII and MIDImix, Novation Launchpad and Launch Control XL, Korg nanoKONTROL2 and Behringer X-Touch Mini and Compact. The lights on the pads follow your presets on most of them. For any other controller, press a button and choose what it does.
-- **Command bar:** type what you want, like `odd red to blue at 80`, `movers aim dj` or `fx rainbow`. Type `help` for all commands.
+- **Command bar:** type what you want, like `odd red to blue at 80`, `movers aim dj` or `fx rainbow`. Put ` - ` between commands to run more at once: `all off - 1 thru 4 red at 50 - fx pulse`. Type `help` for all commands.
 - **Keyboard shortcuts:** duplicate lights, copy and paste blocks, undo and more. Press **F1** for the list. The command guide is under **⚙️ Settings** too.
 
-![Show builder with timeline](docs/show-builder.png)
+## Screenshots
 
-![Fixture library](docs/fixture-library.png)
+**Your own room in 3D, with your lights shining on it**
+
+![A village hall in 3D with 14 PAR lights](docs/own-room.png)
+
+**Build a show on the timeline**
+
+![Show builder with timeline and scenes](docs/show-builder.png)
+
+**Presets, made for your own lights**
+
+![Preset buttons for colors, positions and effects](docs/presets.png)
+
+**Find your light and see every channel**
+
+![Fixture library with channel list and 3D model](docs/fixture-library.png)
 
 ## Getting started
 
 1. Download `VibeDMX.exe` and start it.
-2. Connect your USB-DMX interface and click **Scan USB**. Supported: uDMX, Open DMX and Enttec DMX USB Pro.
+2. Connect your USB-DMX interface and click **Scan USB**. Supported: uDMX, Open DMX and Enttec DMX USB Pro. Two interfaces at the same time? Choose the second one under **⚙️ Settings > Second USB output**.
 3. Open **Setup > Fixture Studio**, search for your light, choose the same number of channels as on the light itself, and click **+ In show**.
 4. Set your light to the DMX address the app shows.
 
@@ -67,3 +83,5 @@ build.bat
 | `build.bat` | Builds `VibeDMX.exe` |
 
 The interface has to run on the old Windows browser engine too, so `ui.html` uses ES5 JavaScript only.
+
+Switch sounds in the startup animation: Kenney.nl and OpenGameArt (CC0).
