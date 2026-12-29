@@ -1,4 +1,4 @@
-APP_VERSION = "v4.42.0"
+APP_VERSION = "v4.43.0"
 import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -3059,8 +3059,30 @@ class Api:
 
     def room_get(self):
         try:
-            with open(ROOM_FILE, encoding="utf-8") as f: return json.load(f)
+            with open(ROOM_FILE, encoding="utf-8") as f: d = json.load(f)
         except (OSError, ValueError): return None
+        try:
+            if isinstance(d, dict) and not d.get("m") and HAS_AUDIO: self.room_walls(d)
+        except Exception as e: log(f"Room walls: {type(e).__name__}: {e}")
+        return d
+
+    def room_walls(self, d):
+        """Zaal van een oudere versie: zoekt het originele bestand en voegt de gladde muren toe. De plek van de zaal blijft gelijk."""
+        name, home = str(d.get("name") or ""), os.path.expanduser("~")
+        if not name or os.path.basename(name) != name: return False
+        for p in (os.path.dirname(os.path.abspath(sys.executable)), os.getcwd(), os.path.join(home, "VibeDMX"), os.path.join(home, "Downloads"), os.path.join(home, "Desktop"), os.path.join(home, "Documents")):
+            for ext in ("glb", "gltf", "obj", "ply", "stl"):
+                f = os.path.join(p, name + "." + ext)
+                if not os.path.isfile(f): continue
+                try: n = room_build(*RoomReader.read(f), parts=RoomReader.mesh)
+                except Exception as e: log(f"Room walls: {type(e).__name__}: {e}"); continue
+                finally: RoomReader.mesh = []
+                if n.get("m") and all(abs(float(d.get(k) or 0) - n[k]) <= 0.02 * max(1.0, n[k]) for k in "wdh"):
+                    d["m"] = n["m"]; self.room_keep(d); log("Room: smooth walls added from " + os.path.basename(f)); return True
+        return False
+
+    def room_note(self, why=""):
+        log("Room drawing: " + str(why)[:160]); return True
 
     def room_drop(self):
         try: os.replace(ROOM_FILE, ROOM_FILE + ".old")
