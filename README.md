@@ -13,6 +13,7 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 ## Features
 
 - **3D stage plan:** build your stage with trusses, decks, a DJ booth, subwoofers and speaker tops. Click a light to control it and see the beams live.
+- **Separate lamps on a bar:** slide and aim every lamp of a 4-lamp PAR bar by itself, or take one off and put it anywhere on the stage.
 - **Walk through your show:** move through the 3D view with W A S D, like in a game. Walls, the bar and the stage have hitboxes.
 - **Dance floor limit:** lines from every moving head find the walls. Live effects and music sync cover the whole dance floor and never leave it. Change the area by dragging, seen from the DJ side or from the light itself.
 - **Truss weight:** knows the real weight of 1,777 lights and works out the truss from its size. It adds up what hangs on a truss and shows it per hang point, next to the load your venue or manual allows.
