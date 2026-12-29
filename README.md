@@ -14,6 +14,8 @@ A DMX512 lighting controller for Windows: control your lights in a 3D stage plan
 
 - **3D stage plan:** build your stage with trusses, decks, a DJ booth, subwoofers and speaker tops. Click a light to control it and see the beams live.
 - **Standing poles:** put a moving head on its own pole or truss tower, or on top of a truss.
+- **Center and ring apart:** only the center, only the ring, own colors and ring effects for the Rogue Outcast 1 BeamWash and 2X Wash, with zoom in 3D.
+- **Presets:** 4 pages of 32 pads. Choose what a preset saves and for which lights, use it as normal, on/off, hold or timed button, go back to the look before, and play them by hand, in order, at random or on the beat.
 - **Festoon lights:** click the places in your room where the cable should hang, choose how many RGB lamps are on it, and control color and strobe.
 - **Separate lamps on a bar:** slide and aim every lamp of a 4-lamp PAR bar by itself, or take one off and put it anywhere on the stage.
 - **Walk through your show:** move through the 3D view with W A S D, like in a game. Walls, the bar and the stage have hitboxes.
