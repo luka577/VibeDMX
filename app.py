@@ -1,4 +1,4 @@
-APP_VERSION = "v4.45.0"
+APP_VERSION = "v4.47.0"
 import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -1756,7 +1756,7 @@ class MusicShow:
             self.flash, self.level, self.force = now, max(1, lv) if style == "calm" else 2, True
         if self.force or self.beat >= self.next: self.force = False; self._change(every)
 
-    def lamps(self, xs, ys, bands):
+    def lamps(self, xs, ys, bands, fast=1.0):
         """Geeft per lamp ((r,g,b), helderheid 0-1)."""
         import math
         n = len(xs); b, o = self.beat - getattr(self, "start", 0.0), self.o
@@ -1765,7 +1765,7 @@ class MusicShow:
         rank = [0] * n
         for k, i in enumerate(idx): rank[i] = k
         c0, c1 = self.cols; res = []
-        ph = self.beat % 1.0; hit = math.exp(-3.2 * ph); s = int(math.floor(b * o["div"])); sf = (b * o["div"]) % 1.0
+        ph = self.beat % 1.0; hit = math.exp(-3.2 * ph); dv = o["div"] * (fast if self.pat in ("chase", "pingpong", "solo", "stack") else 1.0); s = int(math.floor(b * dv)); sf = (b * dv) % 1.0
         mix = lambda a, z, k: tuple(int(p + (q - p) * k) for p, q in zip(a, z))
         for i in range(n):
             j = rank[i] if o["dir"] > 0 else n - 1 - rank[i]; u = j / float(max(1, n - 1)); mid = abs(u - 0.5) * 2; p = self.pat
@@ -2350,6 +2350,11 @@ class Api:
             res.append((f, s, chs))
         return res
 
+    @staticmethod
+    def _pixels(f, chs):
+        q = f.get("fest")
+        return (len(chs) - 2) // 3 if isinstance(q, dict) and q.get("m") and chs[:2] == ["Dimmer", "Strobe"] and len(chs) > 7 and len(chs) % 3 == 2 and chs[2:] == ["Red", "Green", "Blue"] * ((len(chs) - 2) // 3) else 0
+
     def _music_frame(self, now, beat, bpm, level, drop, dt, sure=False, build=None):
         L, info = self._music_lamps(), self.data.get("lib_info") or {}
         num = lambda v, d: v if isinstance(v, (int, float)) and not isinstance(v, bool) else d
@@ -2359,6 +2364,15 @@ class Api:
         cols = self.show.lamps([num(f.get("x"), 0.5) for f, _, _ in L], [num(f.get("y"), 0.5) for f, _, _ in L], self.track.bands if self.track else [0.5] * 4)
         ov, best = {}, 0.0
         for (f, s, chs), (rgb, lv) in zip(L, cols):
+            n = self._pixels(f, chs)
+            if n:
+                # prikkabel: het patroon loopt over de lampjes zelf
+                P = self.show.lamps([k / float(max(1, n - 1)) for k in range(n)], [0.0] * n, self.track.bands if self.track else [0.5] * 4, max(1.0, n / 8.0))
+                ov[s], ov[s + 1] = 255, 0
+                for k, (c, q) in enumerate(P):
+                    for j in range(3): ov[s + 2 + k * 3 + j] = max(0, min(255, int(c[j] * q)))
+                    if q > best: best, self.cur_rgb = q, list(c)
+                continue
             for i, v in self._lamp_values(chs, rgb, lv, (info.get(f.get("type")) or {}).get("w"), 60 + 80 * self.show.level):
                 if s + i < 512: ov[s + i] = max(0, min(255, v))
             if lv > best: best, self.cur_rgb = lv, list(rgb)
