@@ -1,4 +1,4 @@
-APP_VERSION = "v4.55.0"
+APP_VERSION = "v4.56.0"
 import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -1306,9 +1306,10 @@ if(bs.k==="i"){if(o.k==="truss")r.append(btn("Hang all lights here",()=>cmd({o:"
 else if(bs.k==="f")r.append(btn(o.g?"Take off truss":"Hang on nearest truss",()=>cmd({o:"lfree",i:id}),o.g?"":"go"),btn("Hanging",()=>cmd({o:"lset",i:id,k:"aimT",v:0})),btn("Standing",()=>cmd({o:"lset",i:id,k:"aimT",v:180})),btn("Find light",()=>cmd({o:"find",i:[id]})));
 else r.append(btn("Rename",()=>ask("New name",o.n,n=>cmd({o:"tset",id,k:"n",v:n}))),btn("Delete",()=>{bs=null;cmd({o:"tdel",id});build();draw()},"red"));c.append(t,g,r);kids(e,[c])}
 /* ---- lampen ---- */
+const gs=new Set(),gOn=g=>{const on=gs.has(g.n)&&g.m.length>0&&g.m.every(i=>sel.has(i));if(!on)gs.delete(g.n);return on};
 function picked(){if(!S)return;const L=ids(),m=movers(),n=L.length;$("selT").textContent=!n?"No lights selected. Tap a light or a group.":n===1?`${L[0]+1}. ${S.F[L[0]].n}`:`${n} lights selected`;$("cDir").style.display=$("cHom").style.display=m.length?"block":"none";{const h=m.filter(i=>S.F[i].o).length;$("homT").textContent=h===m.length?(h===1?"This light has a home position.":`All ${h} lights have a home position.`):h?`${h} of ${m.length} lights have a home position.`:"No home position yet. Point the lights, then save.";}$("cCol").style.display=!n||L.some(i=>S.F[i].c)?"block":"none";$("hint").textContent=mode==="B"?(d3?"Drag a thing to move it. Drag the background to look around, pinch to zoom.":"Drag to move. Lights snap onto a truss."):m.length?(d3?"Tap a spot to point there, then drag the yellow cross. Drag to look around.":"Tap or drag on the map: your lights point there"):n?"":"Tap a light to select it";
 const R=[...new Set(L.flatMap(i=>S.F[i].r))];$("cRol").style.display=R.length?"block":"none";const k=R.join();if($("rol").k!==k){$("rol").k=k;kids($("rol"),R.map(r=>{const e=document.createElement("div");e.className="sl";slider(e,r,0,100,1,"%",v=>cmd({o:"role",i:ids().filter(i=>S.F[i].r.includes(r)),r,v},"r"+r));e.r=r;return e}))}
-kids($("grp"),[btn("All",()=>{sel=new Set(S.F.map((o,i)=>i).filter(i=>!S.F[i].s));aim=null;picked()}),btn("None",()=>{sel.clear();aim=null;picked()}),...S.G.map(g=>btn(g.n,()=>{sel=new Set(g.m);aim=null;picked()},g.m.length===n&&g.m.every(i=>sel.has(i))&&n?"lit":""))]);lvBuild();live();draw()}
+kids($("grp"),[btn("All",()=>{sel=new Set(S.F.map((o,i)=>i).filter(i=>!S.F[i].s));aim=null;picked()}),btn("None",()=>{sel.clear();aim=null;picked()}),...S.G.map(g=>{const on=gOn(g);return btn(g.n,()=>{if(on){gs.delete(g.n);const k=new Set(S.G.filter(gOn).flatMap(q=>q.m));g.m.forEach(i=>{if(!k.has(i))sel.delete(i)})}else{gs.add(g.n);g.m.forEach(i=>sel.add(i))}aim=null;picked()},on?"lit":"")})]);lvBuild();live();draw()}
 const need=()=>{const L=ids();if(!L.length)say("Select a light first");return L};
 $("on").onclick=()=>{const i=need();if(i.length)cmd({o:"dim",i,v:100})};$("off").onclick=()=>{const i=need();if(i.length)cmd({o:"dim",i,v:0})};$("find").onclick=()=>{const i=need();if(i.length)cmd({o:"find",i})};
 slider($("dim"),"Brightness",0,100,1,"%",v=>{const i=need();if(i.length)cmd({o:"dim",i,v},"dim")});slider($("hgt"),"Height",0,6,.1," m",v=>{hgt=v;sendAim()});slider($("spr"),"Spread",0,20,.5," m",v=>{spr=v;sendAim()});
@@ -2375,7 +2376,7 @@ class Api:
         lib, who, res = self._get_full_lib(), str(self._cfg("musWho", "all")), []
         only = None
         if who.startswith("grp:"):
-            try: only = set(self.data["groups"][int(who[4:])]["members"])
+            try: only = set(m for k in who[4:].split(",") for m in self.data["groups"][int(k)]["members"])
             except Exception: only = None
         fx = self.data.get("fixtures") or []
         for f, s in self._patched():
