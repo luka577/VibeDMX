@@ -1,4 +1,4 @@
-APP_VERSION = "v4.54.0"
+APP_VERSION = "v4.55.0"
 import array, struct, os, re, sys, io, json, subprocess, time, ctypes, base64, hashlib, secrets, zlib, asyncio, itertools, threading, webbrowser, urllib.request, urllib.error, urllib.parse, webview, serial
 import serial.tools.list_ports
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -1245,7 +1245,7 @@ const $=id=>document.getElementById(id),cl=(v,a,b)=>Math.max(a,Math.min(b,v));le
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 /* ---- verbinding ---- */
 function cmd(c,k){if(k&&qk[k]!==undefined&&q[qk[k]])q[qk[k]]=c;else{if(k)qk[k]=q.length;q.push(c)}}
-let pk=null,bn=0;setInterval(async()=>{if(busy||!key)return;if(!pk){if(!q.length)return;bn=Math.max(bn+1,Date.now());pk={n:bn,c:q,t:Date.now()};q=[];qk={}}busy=true;try{const r=await fetch("/c",{method:"POST",headers:{"X-Key":key},body:JSON.stringify({n:pk.n,c:pk.c})});pk=null;if(r.status===401)out()}catch(e){if(Date.now()-pk.t>10000){pk=null;say("No connection. Your last change was not sent.")}await new Promise(z=>setTimeout(z,250))}busy=false},40);
+let pk=null,bn=0;setInterval(async()=>{if(busy||!key)return;if(!pk){if(!q.length)return;bn=Math.max(bn+1,Date.now());pk={n:bn,c:q,t:Date.now()};q=[];qk={}}busy=true;try{const r=await fetch("/c",{method:"POST",headers:{"X-Key":key},body:JSON.stringify({n:pk.n,c:pk.c})});pk=null;if(r.status===401)out()}catch(e){if(Date.now()-pk.t>10000){pk=null;say("No connection. Your last change was not sent.")}await new Promise(z=>setTimeout(z,250))}busy=false},20);
 let lk=0,pd2=null;const hold=()=>{lk=Date.now()+400};setInterval(()=>{if(pd2&&Date.now()>lk){S=pd2;pd2=null;fresh()}},80);
 async function loop(){const my=key;while(key&&key===my){try{const r=await fetch(`/s?a=${rev[0]}&b=${rev[1]}`,{cache:"no-store",headers:{"X-Key":key}});if(r.status===401){out();return}const d=await r.json();seen=Date.now();$("dot").className="ok";rev=d.r;if(d.s){if(Date.now()<lk)pd2=d.s;else{pd2=null;S=d.s;fresh()}}if(d.l&&d.l.L){V=d.l;live()}}catch(e){$("dot").className="";await new Promise(z=>setTimeout(z,700));rev=[-1,-1]}}}
 function out(){key="";store.set("vk","");rev=[-1,-1];$("log").style.display="flex";$("logT").textContent="Type the PIN from your computer"}
@@ -2159,6 +2159,7 @@ class Api:
         self.cur_rgb = list((0, 200, 255))
         self.beat_level, self._col_idx, self._last_song, self._srv = 0.0, 0, "", None
         self._last_frame, self._retry_at, self._loop_at, self._sent_at, self._gen = None, 0.0, time.time(), 0.0, 0
+        self._ev, self._usent, self._uroll = threading.Event(), None, 0
         self.out2 = Out2(self); self._peer = self.out2
         self._api_next, self._api_msg = 0.0, ""
         self._upd, self._upd_ref = {"state": "idle", "pct": 0, "msg": ""}, "main"
@@ -2245,6 +2246,7 @@ class Api:
     def set_master(self, pct, blackout):
         self.master = max(0.0, min(1.0, float(pct) / 100.0))
         self.bo = bool(blackout)
+        self._bump()
 
     def update_dmx(self, vals, seq=0):
         # Elke aanroep heeft een eigen thread: een ouder beeld mag een nieuwer nooit overschrijven
@@ -2252,6 +2254,11 @@ class Api:
             if seq and self._last_seq - 60000 < seq < self._last_seq: return
             if seq: self._last_seq = seq
             for i, v in enumerate(itertools.islice(vals, 512)): self._set_ch(i, v)
+        self._bump()
+
+    def _bump(self):
+        """Er is een nieuw beeld: maak de USB-lussen wakker, dan hoeven die niet te wachten."""
+        self._ev.set(); self.out2._ev.set()
 
     def set_overlay(self, vals, seq=0):
         """Touch FX: kanalen die tijdelijk over het gewone licht heen gaan. Zonder verversing vervalt dit vanzelf."""
@@ -2264,6 +2271,7 @@ class Api:
                     if 0 <= int(k) < 512: ov[int(k)] = max(0, min(255, int(v)))
                 except (TypeError, ValueError, OverflowError): pass
             self._overlay, self._ov_at = ov, time.time()
+        self._bump()
 
     def load_data(self):
         self.data = self._read_disk_data()
@@ -2623,10 +2631,13 @@ class Api:
                 elif self.track_title.startswith("Paused"): level, drop = 0, False
                 # Muziek speelt ergens anders (bijvoorbeeld op je telefoon): rustig blijven afwisselen
                 else: level, drop = 1 + (int(beat // 32) % 3 == 2), False
-                self._music_frame(now, beat, bpm, level, drop, dt, sure, build)
+                try: lead = max(-300, min(300, float(self._cfg("musLead", 40))))
+                except (TypeError, ValueError): lead = 0
+                self._music_frame(now, beat + lead / 60000 * bpm, bpm, level, drop, dt, sure, build)
+                self._bump()
             except Exception as e:
                 log(f"Music show: {type(e).__name__}: {e}"); time.sleep(0.5)
-            time.sleep(0.022)
+            time.sleep(0.015)
 
     def scan_all(self):
         outs, ins = list(), list()
@@ -2740,8 +2751,22 @@ class Api:
             except Exception:
                 try: dev.set_configuration()
                 except Exception: pass
-        self.udmx_dev, self.out_type, self._udmx_be = dev, "udmx", bname
+        self.udmx_dev, self.out_type, self._udmx_be, self._usent = dev, "udmx", bname, None
         self.usb_status = "uDMX Locked & Stable"
+
+    def _udmx_parts(self, frame):
+        """De uDMX is traag: 512 kanalen duren al gauw 60 ms. Stuur dus eerst alleen wat veranderd is.
+        Daarnaast gaat er steeds een stukje van de rest mee, zodat een gemist bericht zichzelf herstelt."""
+        old = self._usent
+        if old is None or self._udmx_bad or self._udmx_n or not getattr(self, "api", self)._cfg("fast", True): return [(0, 512)]
+        L = []
+        for i in range(512):
+            if frame[i] != old[i]:
+                if L and i - L[-1][1] <= 24: L[-1][1] = i + 1
+                else: L.append([i, i + 1])
+        if len(L) > 5: L = [[L[0][0], L[-1][1]]]
+        self._uroll = (self._uroll + 32) % 512
+        return [(a, b - a) for a, b in L] + [(self._uroll, 32)]
 
     def _send_udmx(self, frame):
         """Zelfde bericht als QLC+: altijd alle 512 kanalen. Een fout is geen reden om te stoppen."""
@@ -2749,12 +2774,14 @@ class Api:
         try:
             c = self.udmx_dev._ctx
             c.managed_open()
-            c.backend.ctrl_transfer(c.handle, 0x40 if self._udmx_be == "b0" else 0x41, 2, 512, 0, array.array("B", frame), 500)
+            for at, n in self._udmx_parts(frame):
+                c.backend.ctrl_transfer(c.handle, 0x40 if self._udmx_be == "b0" else 0x41, 2, n, at, array.array("B", frame[at:at + n]), 500)
+            self._usent = list(frame)
             if self._udmx_bad and now - self._udmx_bad > 1: log(f"uDMX is back after {now - self._udmx_bad:.1f} s ({self._udmx_n} errors)")
             self._udmx_bad, self._udmx_n, self._sent_at = 0.0, 0, time.time()
             return
         except Exception as e:
-            self._udmx_n += 1
+            self._udmx_n += 1; self._usent = None
             log(f"uDMX write ({self._udmx_be}): {type(e).__name__}: {e}")
         if not self._udmx_bad: self._udmx_bad = self._udmx_try = now
         # Pas na 3 s zonder een enkel goed bericht opnieuw zoeken. Niet gevonden: gewoon blijven sturen.
@@ -2815,7 +2842,16 @@ class Api:
             # Wat de interface terugstuurt lezen we niet: weggooien, anders loopt de buffer vol
             self.out_ser.reset_input_buffer()
         else:
+            # Nooit een nieuw beeld beginnen terwijl het vorige nog in de kabel zit
+            late = time.time() + 0.05
+            try:
+                while self.out_ser.out_waiting and time.time() < late: time.sleep(0.001); self._wire = time.time() + 0.012
+            except Exception: pass
+            left = getattr(self, "_wire", 0) - time.time()
+            if 0 < left < 0.05: time.sleep(left)
             self.out_ser.break_condition = True; time.sleep(0.001); self.out_ser.break_condition = False; time.sleep(0.0001)
+            # 513 bytes op 250.000 baud duren 22,6 ms, plus wat speling voor de USB-chip
+            self._wire = time.time() + 0.026
             self.out_ser.write(b"\x00" + bytes(frame))
 
     def _dmx_loop(self, gen):
@@ -2830,6 +2866,7 @@ class Api:
                         log(f"Output {self.want_id} ({self.want_proto}): {self.usb_status}")
                     if self.out_type != "none":
                         # Gaat er iets mis met de lampgegevens, dan blijft het laatste goede beeld staan
+                        self._ev.clear()
                         try: self._last_frame = self._build_frame()
                         except Exception as e: log(f"Building DMX frame: {type(e).__name__}: {e}")
                         self._send(self._last_frame or [0] * 512)
@@ -2847,7 +2884,12 @@ class Api:
                     self._retry_at, fails = time.time() + 0.5, 0
             self._loop_at = time.time()
             # uDMX doet zelf al lang over een bericht: samen op ongeveer 30 beelden per seconde houden
-            time.sleep(max(0.005, 0.033 - (time.time() - start)) if self.out_type == "udmx" else 0.035)
+            if not getattr(self, "api", self)._cfg("fast", True):
+                time.sleep(max(0.005, 0.033 - (time.time() - start)) if self.out_type == "udmx" else 0.035); continue
+            # Even ademhalen, en dan wachten op iets nieuws. Komt er niets, dan gewoon herhalen
+            gap = 0.004 if self.out_type == "udmx" else 0.026 if self.out_type != "none" else 0.033
+            time.sleep(max(0.002, gap - (time.time() - start)))
+            self._ev.wait(max(0.001, 0.034 - (time.time() - start)))
 
     def _watchdog(self):
         """Hangt de DMX-lus vast in de driver, dan neemt een verse lus het over."""
@@ -3175,13 +3217,14 @@ class Out2:
         self.active_id, self.want_id, self.want_proto, self._remembered = "", "", "opendmx", False
         self.usb_status, self._udmx_be, self._udmx_bad, self._udmx_try, self._udmx_n = "", "", 0.0, 0.0, 0
         self.usb_lock, self._on = threading.Lock(), False
+        self._ev, self._usent, self._uroll = threading.Event(), None, 0
         self._last_frame, self._retry_at, self._loop_at, self._sent_at, self._gen = None, 0.0, time.time(), 0.0, 0
     def start(self):
         if self._on: return
         self._on, self._loop_at = True, time.time()
         for f, x in ((self._dmx_loop, (0,)), (self._watchdog, ())): threading.Thread(target=f, args=x, daemon=True).start()
     def _build_frame(self): return self.api._build_frame()
-for _n in ("_close_handles", "_open_device", "_pick_udmx", "_find_udmx", "_use_udmx", "_send_udmx", "set_output", "_send", "_dmx_loop", "_watchdog"): setattr(Out2, _n, getattr(Api, _n))
+for _n in ("_close_handles", "_open_device", "_pick_udmx", "_find_udmx", "_use_udmx", "_udmx_parts", "_send_udmx", "set_output", "_send", "_dmx_loop", "_watchdog"): setattr(Out2, _n, getattr(Api, _n))
 Out2._status = Api._status1
 
 if __name__ == "__main__":
