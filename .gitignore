@@ -10,3 +10,7 @@ VibeDMX_update.exe
 do_update.bat
 
 VibeDMX_vorige.exe
+
+*.json
+*.vibestage
+*.glb
