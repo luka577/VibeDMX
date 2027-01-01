@@ -12,13 +12,17 @@ DMX lighting software for Windows. You build your stage in 3D, control the light
 
 Put trusses, decks, a DJ booth and speakers on the stage and hang your lights on them. Click a light in the 3D view to control it, or drag from a moving head to the spot it should hit. You can load a scan or 3D file of the venue (GLB, OBJ, PLY, STL, LAS or XYZ), so you see the light on the real walls. The weight on each truss is added up while you build.
 
+Speakers are models too: subs, tops, floor monitors and line arrays on a cart or hanging, with the number of boxes and the curve you use.
+
+![Building a stage with a line array](docs/speakers.png)
+
 ![A village hall in 3D with 14 PAR lights](docs/own-room.png)
 
-The Live tab shows everything the selected light can do: color, aim, zoom, gobos and all of its channels. If you don't know what a channel does, press Find and watch the light.
+The Live tab shows everything the selected light can do: color, aim, zoom, gobos and all of its channels. Click several groups to control them together. If you don't know what a channel does, press Find and watch the light.
 
 ![Live tab](docs/live.png)
 
-There are 128 presets for colors, positions, effects and complete looks. Each one can be a normal button, on/off, only while you hold it, or on for a number of beats.
+There are 128 presets for colors, positions, effects and complete looks. Each one can be a normal button, on/off, only while you hold it, or on for a number of beats. The play list runs them one after another, each with its own time.
 
 ![Presets](docs/presets.png)
 
@@ -33,6 +37,8 @@ The library has more than 1,800 fixtures, including 83 lasers and about 450 ligh
 ![Fixture library](docs/fixture-library.png)
 
 It also works with an iPad on the same Wi-Fi (off by default, with a PIN) and with MIDI controllers: Akai APC mini, APC40 mkII and MIDImix, Novation Launchpad and Launch Control XL, Korg nanoKONTROL2, Behringer X-Touch Mini and Compact. Other controllers can be set up by pressing a button and choosing what it does.
+
+![The iPad page with the stage in 3D](docs/ipad.png)
 
 ## Getting started
 
